@@ -9,6 +9,7 @@
 
 import AppKit
 import SwiftUI
+import Combine
 import UserNotifications
 
 @MainActor
@@ -19,6 +20,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     var mainMenu: NSMenu!
     var preferencesWindow: NSWindow?
+    var wizardWindow: NSWindow?
+    private var cancellables = Set<AnyCancellable>()
+    private var statusBadgeLayer: CALayer?
+    private var currentBadgeState: BeeStatusIndicatorState?
+    private var lastRenderedIconKey: (BeeMenuBarIconShape, BeeMenuBarIconStyle, BeeStatusIndicatorState, Bool)?
+    private var rainbowTimer: Timer?
+    private var rainbowHue: CGFloat = 0
+    private var isRainbowMode: Bool = false
+    private var optionClickTimestamps: [Date] = []
 
     // MARK: - Application Lifecycle
 
@@ -29,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Run purely as an accessory menu bar application (no Dock icon)
         NSApp.setActivationPolicy(.accessory)
+        NSApp.applicationIconImage = BeeIcon.createAppIconImage(size: 512)
 
         // Request user notification permissions
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -45,21 +56,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = BeeIcon.createIcon()
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleProportionallyDown
+            button.wantsLayer = true
+            button.target = self
+            button.action = #selector(handleStatusItemClick(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.toolTip = "Bee Menu Bar (⌘-drag to reposition)"
         }
 
-        // Attach dynamic NSMenu
+        // Attach dynamic NSMenu (assigned transiently on normal click so Option-click works)
         mainMenu = NSMenu()
         mainMenu.delegate = self
-        statusItem.menu = mainMenu
 
-        // Load cached local conversation index
-        BeeStore.shared.loadLocalData()
+        updateStatusItemAppearance()
+        DispatchQueue.main.async { [weak self] in
+            if let state = self?.currentBadgeState {
+                self?.updateStatusBadgeLayer(state: state)
+            }
+        }
 
-        showNotification(
-            title: "The Bee Bar is Active",
-            body: "Look for the Bee icon in your menu bar. Tip: Hold ⌘ and drag the icon to reposition it."
-        )
+        BeeStore.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.updateStatusItemAppearance()
+                }
+            }
+            .store(in: &cancellables)
+
+        // Automatically open the Setup Wizard on first launch if unconfigured
+        if !BeeStore.shared.config.hasCompletedOnboarding {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.openSetupWizard()
+            }
+        }
+
+        if !UserDefaults.standard.bool(forKey: "hasShownLaunchTip") {
+            UserDefaults.standard.set(true, forKey: "hasShownLaunchTip")
+            showNotification(
+                title: "The Bee Bar is Active",
+                body: "Look for the Bee icon in your menu bar. Tip: Hold ⌘ and drag the icon to reposition it."
+            )
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -83,144 +120,339 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = appMenu
     }
 
+    // MARK: - Status Item Click & Rainbow Hive Easter Egg
+
+    @objc private func handleStatusItemClick(_ sender: Any?) {
+        let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
+
+        if flags.contains(.option) && flags.contains(.shift) {
+            toggleRainbowMode()
+            return
+        }
+
+        if flags.contains(.option) {
+            if isRainbowMode {
+                stopRainbowMode()
+                return
+            }
+
+            let now = Date()
+            optionClickTimestamps.append(now)
+            optionClickTimestamps = optionClickTimestamps.filter { now.timeIntervalSince($0) <= 2.5 }
+            if optionClickTimestamps.count >= 5 {
+                optionClickTimestamps.removeAll()
+                startRainbowMode()
+                return
+            }
+
+            let allStyles = BeeMenuBarIconStyle.allCases
+            let current = BeeStore.shared.config.menuBarIconStyle
+            let nextIdx = ((allStyles.firstIndex(of: current) ?? 0) + 1) % allStyles.count
+            BeeStore.shared.setMenuBarIconStyle(allStyles[nextIdx])
+            updateStatusItemAppearance()
+            return
+        }
+
+        statusItem.menu = mainMenu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc func toggleRainbowMode() {
+        if isRainbowMode {
+            stopRainbowMode()
+        } else {
+            startRainbowMode()
+        }
+    }
+
+    private func startRainbowMode() {
+        isRainbowMode = true
+        rainbowHue = 0
+        statusBadgeLayer?.removeFromSuperlayer()
+        statusBadgeLayer = nil
+        rainbowTimer?.invalidate()
+        rainbowTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.isRainbowMode else { return }
+                self.rainbowHue += 0.06
+                if self.rainbowHue >= 1.0 { self.rainbowHue -= 1.0 }
+                self.statusItem?.button?.image = BeeIcon.createBeeMenuBarIcon(
+                    customHue: self.rainbowHue,
+                    shape: BeeStore.shared.config.menuBarIconShape
+                )
+            }
+        }
+        statusItem?.button?.image = BeeIcon.createBeeMenuBarIcon(
+            customHue: rainbowHue,
+            shape: BeeStore.shared.config.menuBarIconShape
+        )
+        statusItem?.button?.toolTip = "🐝 Rainbow Hive Easter Egg Active (⌥-click to exit)"
+    }
+
+    public func stopRainbowMode() {
+        isRainbowMode = false
+        rainbowTimer?.invalidate()
+        rainbowTimer = nil
+        updateStatusItemAppearance()
+    }
+
+    // MARK: - Dynamic Status Bar Icon & Tooltip
+
+    private func updateStatusItemAppearance() {
+        if isRainbowMode {
+            statusItem?.button?.toolTip = "🐝 Rainbow Hive Easter Egg Active (⌥-click to exit)"
+            return
+        }
+
+        let store = BeeStore.shared
+        let state: BeeStatusIndicatorState
+        if store.isGeneratingGeminiSummary {
+            state = .summarizing
+        } else if store.isSyncing {
+            state = .syncing
+        } else if !store.isConnected {
+            state = .offline
+        } else if let warnings = store.lastSyncReport?.warnings, !warnings.isEmpty {
+            state = .warning
+        } else {
+            state = .connected
+        }
+
+        let shape = store.config.menuBarIconShape
+        let style = store.config.menuBarIconStyle
+        let isLightAqua = statusItem?.button?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+        let iconKey = (shape, style, state, isLightAqua)
+        let styleChanged = lastRenderedIconKey?.1 != style
+
+        if lastRenderedIconKey == nil || lastRenderedIconKey! != iconKey {
+            lastRenderedIconKey = iconKey
+            statusItem?.button?.image = BeeIcon.createBeeMenuBarIcon(
+                style: style,
+                state: state,
+                shape: shape,
+                appearance: statusItem?.button?.effectiveAppearance
+            )
+        }
+
+        if currentBadgeState != state || styleChanged {
+            currentBadgeState = state
+            updateStatusBadgeLayer(state: state)
+        } else if let badge = statusBadgeLayer, badge.frame.width == 0 {
+            updateStatusBadgeLayer(state: state)
+        }
+        updateStatusButtonTooltip()
+    }
+
+    private func updateStatusBadgeLayer(state: BeeStatusIndicatorState) {
+        guard let button = statusItem?.button else { return }
+        button.wantsLayer = true
+        guard let rootLayer = button.layer else { return }
+
+        if state == .connected || BeeStore.shared.config.menuBarIconStyle == .statusDynamic || isRainbowMode {
+            statusBadgeLayer?.removeFromSuperlayer()
+            statusBadgeLayer = nil
+            return
+        }
+
+        let badge = statusBadgeLayer ?? {
+            let l = CALayer()
+            l.cornerRadius = 2.75
+            l.borderWidth = 1.0
+            rootLayer.addSublayer(l)
+            self.statusBadgeLayer = l
+            return l
+        }()
+
+        button.effectiveAppearance.performAsCurrentDrawingAppearance {
+            badge.borderColor = NSColor.windowBackgroundColor.cgColor
+        }
+
+        let dotSize: CGFloat = 5.5
+        let bounds = button.bounds
+        if bounds.width > 0 && bounds.height > 0 {
+            let yPos = rootLayer.isGeometryFlipped ? max(0, bounds.height - dotSize - 2) : 2
+            badge.frame = CGRect(x: max(0, bounds.width - dotSize - 2), y: yPos, width: dotSize, height: dotSize)
+        }
+
+        switch state {
+        case .connected: break
+        case .syncing: badge.backgroundColor = NSColor(red: 59 / 255, green: 130 / 255, blue: 246 / 255, alpha: 1).cgColor
+        case .summarizing: badge.backgroundColor = NSColor(red: 168 / 255, green: 85 / 255, blue: 247 / 255, alpha: 1).cgColor
+        case .warning: badge.backgroundColor = NSColor.systemOrange.cgColor
+        case .offline: badge.backgroundColor = NSColor.systemRed.cgColor
+        }
+    }
+
+    private func updateStatusButtonTooltip() {
+        guard let button = statusItem?.button else { return }
+        let store = BeeStore.shared
+        let mode = BeeConfig.isLocalProxyEndpoint(store.config.endpoint) ? "Local Proxy" : "Cloud API"
+        let line1: String
+        if store.isGeneratingGeminiSummary {
+            line1 = "The Bee Bar — Generating Gemini Summary..."
+        } else if store.isSyncing {
+            let pct = Int(store.syncProgress * 100)
+            line1 = "The Bee Bar — Syncing (\(pct)%): \(store.syncMessage)"
+        } else if store.isConnected {
+            line1 = "The Bee Bar — Connected (\(mode))"
+        } else {
+            line1 = "The Bee Bar — Offline — Action Needed"
+        }
+
+        let line2: String
+        if let err = store.lastSyncError {
+            line2 = "Error: \(formatSummaryLine(err, maxLength: 50))"
+        } else {
+            let nextText: String
+            if let nextDate = store.nextScheduledSyncDate {
+                nextText = DateFormatter.localizedString(from: nextDate, dateStyle: .none, timeStyle: .short)
+            } else {
+                nextText = "Manual"
+            }
+            line2 = "Last sync: \(store.lastSyncTimeText) · Next: \(nextText)"
+        }
+
+        let stats = store.exportStats
+        let line3 = "\(stats.conversations) conversations · \(stats.journals) journals · \(stats.todos) todos · \(stats.facts) facts"
+        button.toolTip = "\(line1)\n\(line2)\n\(line3)"
+    }
+
     // MARK: - NSMenuDelegate (Dynamic Menu Construction)
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
         let store = BeeStore.shared
-        store.loadLocalData()
+        updateStatusButtonTooltip()
 
-        // 1. Top Header Line
-        let headerItem = NSMenuItem(title: "Select a Bee conversation to copy or view", action: nil, keyEquivalent: "")
-        headerItem.isEnabled = false
-        menu.addItem(headerItem)
+        // 1. LIVE CONNECTION & STATUS DASHBOARD
+        let modeLabel = BeeConfig.isLocalProxyEndpoint(store.config.endpoint) ? "Local Proxy :8787" : "Bee Cloud API"
+        let statusTitle: String
+        let statusSymbol: String
+        let statusColor: NSColor
+
+        if store.isSyncing {
+            let pct = Int(store.syncProgress * 100)
+            statusTitle = "Syncing (\(pct)%) — \(store.syncMessage)"
+            statusSymbol = "arrow.triangle.2.circlepath.circle.fill"
+            statusColor = .systemBlue
+        } else if store.isConnected {
+            let account = store.connectionDetails.replacingOccurrences(of: "Connected: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasWarnings = (store.lastSyncReport?.warnings.isEmpty == false)
+            if account.isEmpty || account == "Bee Account" {
+                statusTitle = hasWarnings ? "Connected with Warnings (\(modeLabel))" : "Connected (\(modeLabel))"
+            } else {
+                statusTitle = hasWarnings ? "Connected with Warnings: \(account)" : "Connected: \(account) (\(modeLabel))"
+            }
+            statusSymbol = hasWarnings ? "exclamationmark.circle.fill" : "checkmark.circle.fill"
+            statusColor = hasWarnings ? .systemOrange : .systemGreen
+        } else {
+            statusTitle = "Offline / Needs Setup (\(modeLabel))"
+            statusSymbol = "exclamationmark.triangle.fill"
+            statusColor = .systemRed
+        }
+
+        let statusItemHeader = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
+        statusItemHeader.isEnabled = false
+        if let img = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [statusColor])) {
+            statusItemHeader.image = img
+        }
+        menu.addItem(statusItemHeader)
+
+        let stats = store.exportStats
+        let nextText = store.nextScheduledSyncDate.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) } ?? "Manual"
+        let subLine = "Last sync: \(store.lastSyncTimeText) • Next: \(nextText) • \(stats.conversations) conv · \(stats.journals) journals · \(stats.todos) todos · \(stats.dailies) daily"
+        let statsItem = NSMenuItem(title: subLine, action: nil, keyEquivalent: "")
+        statsItem.isEnabled = false
+        menu.addItem(statsItem)
+
+        if store.isSyncing {
+            let activeStepItem = NSMenuItem(title: "Active: \(store.syncMessage)", action: nil, keyEquivalent: "")
+            activeStepItem.isEnabled = false
+            menu.addItem(activeStepItem)
+        } else if let err = store.lastSyncError {
+            let guidance = store.friendlyErrorGuidance(for: err, endpoint: store.config.endpoint)
+            let errItem = NSMenuItem(title: formatSummaryLine(guidance, maxLength: 72), action: nil, keyEquivalent: "")
+            errItem.isEnabled = false
+            menu.addItem(errItem)
+
+            let wizardCTA = NSMenuItem(title: "Troubleshoot / Run Setup Wizard...", action: #selector(openSetupWizard), keyEquivalent: "")
+            wizardCTA.target = self
+            wizardCTA.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil)
+            menu.addItem(wizardCTA)
+        } else if !store.isConnected {
+            let wizardCTA = NSMenuItem(title: "Run Guided Setup Wizard...", action: #selector(openSetupWizard), keyEquivalent: "")
+            wizardCTA.target = self
+            wizardCTA.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: nil)
+            menu.addItem(wizardCTA)
+        } else if let warnings = store.lastSyncReport?.warnings, !warnings.isEmpty {
+            let warnItem = NSMenuItem(title: "\(warnings.count) sync warning(s) — view Status & Activity Log", action: nil, keyEquivalent: "")
+            warnItem.isEnabled = false
+            if let img = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [.systemYellow])) {
+                warnItem.image = img
+            }
+            menu.addItem(warnItem)
+        }
+
         menu.addItem(NSMenuItem.separator())
 
-        // 2. Recent Conversation Items (configurable count)
+        // 2. RECENT CONVERSATIONS (Fast: uses cached summarySnippet instead of reading 100 files on click)
         let limit = store.config.maxItemsToShow > 0 ? store.config.maxItemsToShow : BeeConfig.defaultMaxItemsToShow
+        let sectionHeader = NSMenuItem(title: "Recent Conversations (Hover to preview • Click to copy)", action: nil, keyEquivalent: "")
+        sectionHeader.isEnabled = false
+        menu.addItem(sectionHeader)
+
         let conversations = Array(store.conversations.prefix(limit))
         if conversations.isEmpty {
-            let emptyItem = NSMenuItem(title: "No Bee records found in \(store.config.storageDir)", action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(
+                title: store.isConnected ? "No conversations synced yet — click Update Now" : "Connect your Bee account to sync records",
+                action: nil,
+                keyEquivalent: ""
+            )
             emptyItem.isEnabled = false
             menu.addItem(emptyItem)
         } else {
             for (index, conv) in conversations.enumerated() {
-                menu.addItem(createConversationMenuItem(conv, index: index))
+                menu.addItem(createFastConversationMenuItem(conv, index: index))
             }
         }
 
         menu.addItem(NSMenuItem.separator())
 
-        // 3. Settings & Sync Management Section
+        // 3. QUICK OPEN EXPORTS & SYNC CONTROLS
+        menu.addItem(buildQuickExportsMenu(store: store))
 
-        // A. Exports Folder Submenu
-        let folderDisplay = store.config.storageDir.replacingOccurrences(
-            of: FileManager.default.homeDirectoryForCurrentUser.path,
-            with: "~"
+        let updateNowItem = NSMenuItem(
+            title: store.isSyncing ? "Syncing..." : "Update Now (Recent Records)",
+            action: #selector(updateNow),
+            keyEquivalent: "r"
         )
-        let folderItem = NSMenuItem(title: "Folder: \(folderDisplay)", action: #selector(openFolderInFinder), keyEquivalent: "")
-        folderItem.target = self
-
-        let folderSubmenu = NSMenu()
-        let openFolderAction = NSMenuItem(title: "Open in Finder", action: #selector(openFolderInFinder), keyEquivalent: "")
-        openFolderAction.target = self
-        folderSubmenu.addItem(openFolderAction)
-
-        let changeFolderAction = NSMenuItem(title: "Change Folder...", action: #selector(changeStorageFolder), keyEquivalent: "")
-        changeFolderAction.target = self
-        folderSubmenu.addItem(changeFolderAction)
-
-        folderItem.submenu = folderSubmenu
-        menu.addItem(folderItem)
-
-        // B. Bee Sync Endpoint & Auth Submenu
-        let syncStatusText = store.isConnected
-            ? (store.config.endpoint.contains("8787") ? "Connected (Proxy 127.0.0.1:8787)" : "Connected (Cloud API)")
-            : "Offline / Needs Setup"
-        let syncItem = NSMenuItem(title: "Bee Sync: \(syncStatusText)", action: nil, keyEquivalent: "")
-
-        let syncSubmenu = NSMenu()
-        let proxyAction = NSMenuItem(title: "Switch to Local Proxy (127.0.0.1:8787)", action: #selector(switchToProxy), keyEquivalent: "")
-        proxyAction.target = self
-        if store.config.endpoint.contains("8787") { proxyAction.state = .on }
-        syncSubmenu.addItem(proxyAction)
-
-        let cloudAction = NSMenuItem(title: "Switch to Public API", action: #selector(switchToPublicApi), keyEquivalent: "")
-        cloudAction.target = self
-        if store.config.endpoint.contains("developer.bee.amazon.dev") { cloudAction.state = .on }
-        syncSubmenu.addItem(cloudAction)
-
-        syncSubmenu.addItem(NSMenuItem.separator())
-
-        let tokenAction = NSMenuItem(title: "Set Bearer Token...", action: #selector(promptForToken), keyEquivalent: "")
-        tokenAction.target = self
-        syncSubmenu.addItem(tokenAction)
-
-        let testAction = NSMenuItem(title: "Verify Connection (GET /v1/me)", action: #selector(testConnection), keyEquivalent: "")
-        testAction.target = self
-        syncSubmenu.addItem(testAction)
-
-        syncItem.submenu = syncSubmenu
-        menu.addItem(syncItem)
-
-        // C. Update Frequency Submenu
-        let freqText = formatFrequency(store.config.syncIntervalMinutes)
-        let freqItem = NSMenuItem(title: "Update Frequency: \(freqText)", action: nil, keyEquivalent: "")
-
-        let freqSubmenu = NSMenu()
-        let frequencies: [(String, Int)] = [
-            ("Every 1 minute", 1),
-            ("Every 5 minutes (Recommended)", 5),
-            ("Every 15 minutes", 15),
-            ("Daily (Every 24 hours)", 1440),
-            ("Weekly", 10080),
-            ("Manual Only", 0)
-        ]
-        for (label, val) in frequencies {
-            let item = NSMenuItem(title: label, action: #selector(setFrequency(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = val
-            if store.config.syncIntervalMinutes == val {
-                item.state = .on
-            }
-            freqSubmenu.addItem(item)
-        }
-        freqItem.submenu = freqSubmenu
-        menu.addItem(freqItem)
-
-        // D. Number of Recordings Submenu
-        let countItem = NSMenuItem(title: "Recordings to Show: \(limit)", action: nil, keyEquivalent: "")
-        let countSubmenu = NSMenu()
-        let countOptions = [5, 10, 15, 20, 25, 50, 100]
-        for opt in countOptions {
-            let label = opt >= 100 ? "All Recordings (100)" : "\(opt) Recordings"
-            let item = NSMenuItem(title: label, action: #selector(setRecordingsCount(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = opt
-            if limit == opt {
-                item.state = .on
-            }
-            countSubmenu.addItem(item)
-        }
-        countItem.submenu = countSubmenu
-        menu.addItem(countItem)
-
-        // E. Manual Sync Actions
-        let updateNowTitle = store.isSyncing ? "Updating Records..." : "Update Now (Sync Recent Records)"
-        let updateNowItem = NSMenuItem(title: updateNowTitle, action: #selector(updateNow), keyEquivalent: "r")
         updateNowItem.target = self
         updateNowItem.isEnabled = !store.isSyncing
         menu.addItem(updateNowItem)
 
-        let updateAllItem = NSMenuItem(title: "Update All (Full Archive Sync)", action: #selector(updateAll), keyEquivalent: "")
+        let updateAllItem = NSMenuItem(
+            title: "Update All (Full Archive Sync)",
+            action: #selector(updateAll),
+            keyEquivalent: ""
+        )
         updateAllItem.target = self
         updateAllItem.isEnabled = !store.isSyncing
         menu.addItem(updateAllItem)
 
         menu.addItem(NSMenuItem.separator())
 
-        // E. Preferences & Quit
+        // 4. COLLAPSED CONNECTION & SETTINGS SUBMENU
+        menu.addItem(buildConnectionAndSettingsSubmenu(store: store, limit: limit))
+        menu.addItem(buildActivityLogSubmenu(store: store))
+
+        let wizardItem = NSMenuItem(title: "Setup Wizard...", action: #selector(openSetupWizard), keyEquivalent: "")
+        wizardItem.target = self
+        menu.addItem(wizardItem)
+
         let prefsItem = NSMenuItem(title: "Preferences...", action: #selector(openPreferences), keyEquivalent: ",")
         prefsItem.target = self
         menu.addItem(prefsItem)
@@ -230,72 +462,213 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quitItem)
     }
 
-    // MARK: - Conversation Menu Item Builder
+    // MARK: - Fast Conversation Row Builder (No Disk I/O on Menu Open)
 
-    /// Builds a single conversation `NSMenuItem` displaying the first line of the summary,
-    /// attaching a right-side action submenu (`Copy Summary`, `Copy Transcript`, `Copy Gemini Summary`, file openers).
-    private func createConversationMenuItem(_ conv: BeeConversationItem, index: Int) -> NSMenuItem {
-        let cleanSummary = getCleanSummary(conv: conv)
-        let firstLine = extractFirstLine(cleanSummary)
+    private func createFastConversationMenuItem(_ conv: BeeConversationItem, index: Int) -> NSMenuItem {
+        let previewBase = (conv.summarySnippet?.isEmpty == false) ? conv.summarySnippet! : conv.title
+        let firstLine = extractFirstLine(previewBase)
+        let titlePart = formatSummaryLine(firstLine.isEmpty ? conv.title : firstLine, maxLength: 46)
+        let itemTitle = "\(titlePart)  ·  \(conv.relativeDateString)"
 
-        let rawLine = firstLine.isEmpty ? conv.title : firstLine
-        let lineTitle = formatSummaryLine(rawLine, maxLength: 52)
-        let keyEq = index < 10 ? "\(index)" : ""
-
-        let item = NSMenuItem(title: lineTitle, action: #selector(copySummary(_:)), keyEquivalent: keyEq)
+        let item = NSMenuItem(title: itemTitle, action: #selector(copySummary(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = conv
 
-        let dateStr = conv.relativeDateString
-        let durStr = conv.formattedDuration ?? ""
-        let turnsStr = conv.utteranceCount.map { "\($0) turns" } ?? ""
-        let metaLine = [dateStr, durStr, turnsStr].filter { !$0.isEmpty }.joined(separator: " • ")
-
-        item.toolTip = """
-        \(conv.title)
-        [\(metaLine)]
-
-        \(cleanSummary)
-        """
-
-        // Action Submenu
         let submenu = NSMenu()
-
-        let copySummaryItem = NSMenuItem(title: "Copy Summary", action: #selector(copySummary(_:)), keyEquivalent: "")
-        copySummaryItem.target = self
-        copySummaryItem.representedObject = conv
-        submenu.addItem(copySummaryItem)
-
-        let copyTranscriptItem = NSMenuItem(title: "Copy Transcript", action: #selector(copyTranscript(_:)), keyEquivalent: "")
-        copyTranscriptItem.target = self
-        copyTranscriptItem.representedObject = conv
-        submenu.addItem(copyTranscriptItem)
-
-        let modelName = BeeStore.shared.config.geminiModel
-        let geminiItem = NSMenuItem(title: "Copy Gemini Summary (\(modelName))", action: #selector(summarizeWithGemini(_:)), keyEquivalent: "")
-        geminiItem.target = self
-        geminiItem.representedObject = conv
-        submenu.addItem(geminiItem)
+        let actions: [(String, Selector)] = [
+            ("Copy Summary", #selector(copySummary(_:))),
+            ("Copy Verbatim Transcript", #selector(copyTranscript(_:))),
+            ("Generate Gemini Summary (\(BeeStore.shared.config.geminiModel))", #selector(summarizeWithGemini(_:)))
+        ]
+        for (title, sel) in actions {
+            let sub = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            sub.target = self
+            sub.representedObject = conv
+            submenu.addItem(sub)
+        }
 
         submenu.addItem(NSMenuItem.separator())
 
-        let openMdItem = NSMenuItem(title: "Open Markdown Summary (.md)", action: #selector(openMarkdown(_:)), keyEquivalent: "")
-        openMdItem.target = self
-        openMdItem.representedObject = conv
-        submenu.addItem(openMdItem)
-
-        let openTxtItem = NSMenuItem(title: "Open Transcript (.txt)", action: #selector(openTranscript(_:)), keyEquivalent: "")
-        openTxtItem.target = self
-        openTxtItem.representedObject = conv
-        submenu.addItem(openTxtItem)
-
-        let revealItem = NSMenuItem(title: "Reveal in Finder", action: #selector(revealInFinder(_:)), keyEquivalent: "")
-        revealItem.target = self
-        revealItem.representedObject = conv
-        submenu.addItem(revealItem)
+        let fileActions: [(String, Selector)] = [
+            ("Open Markdown Summary (.md)", #selector(openMarkdown(_:))),
+            ("Open Transcript (.txt)", #selector(openTranscript(_:))),
+            ("Reveal in Finder", #selector(revealInFinder(_:)))
+        ]
+        for (title, sel) in fileActions {
+            let sub = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            sub.target = self
+            sub.representedObject = conv
+            submenu.addItem(sub)
+        }
 
         item.submenu = submenu
         return item
+    }
+
+    // MARK: - Quick Exports & Consolidated Settings Submenus
+
+    private func buildQuickExportsMenu(store: BeeStore) -> NSMenuItem {
+        let stats = store.exportStats
+        let root = NSMenuItem(title: "Open Exports", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+
+        let folderDisplay = store.config.storageDir.replacingOccurrences(
+            of: FileManager.default.homeDirectoryForCurrentUser.path,
+            with: "~"
+        )
+        let openFolder = NSMenuItem(title: "Open Folder (\(folderDisplay))", action: #selector(openFolderInFinder), keyEquivalent: "")
+        openFolder.target = self
+        sub.addItem(openFolder)
+
+        sub.addItem(NSMenuItem.separator())
+
+        let shortcuts: [(String, String)] = [
+            ("Todos Checklist (\(stats.todos))", "todos/todos.md"),
+            ("Memory Facts (\(stats.facts))", "facts/facts.md"),
+            ("Journals / Voice Notes Folder (\(stats.journals))", "journals"),
+            ("Daily Summaries Folder (\(stats.dailies))", "daily")
+        ]
+        for (label, relPath) in shortcuts {
+            let mi = NSMenuItem(title: label, action: #selector(openRelativeExport(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = relPath
+            sub.addItem(mi)
+        }
+
+        root.submenu = sub
+        return root
+    }
+
+    private func buildConnectionAndSettingsSubmenu(store: BeeStore, limit: Int) -> NSMenuItem {
+        let root = NSMenuItem(title: "Connection & Sync Settings", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+
+        let endpointInfo = NSMenuItem(title: "Endpoint: \(store.config.endpoint)", action: nil, keyEquivalent: "")
+        endpointInfo.isEnabled = false
+        sub.addItem(endpointInfo)
+
+        let verifyItem = NSMenuItem(title: "Verify Connection Now (GET /v1/me)", action: #selector(testConnection), keyEquivalent: "")
+        verifyItem.target = self
+        sub.addItem(verifyItem)
+
+        sub.addItem(NSMenuItem.separator())
+
+        let cloudItem = NSMenuItem(title: "Use Public Cloud API (No Terminal)", action: #selector(switchToPublicApi), keyEquivalent: "")
+        cloudItem.target = self
+        if !BeeConfig.isLocalProxyEndpoint(store.config.endpoint) { cloudItem.state = .on }
+        sub.addItem(cloudItem)
+
+        let proxyItem = NSMenuItem(title: "Use Local Proxy (127.0.0.1:8787)", action: #selector(switchToProxy), keyEquivalent: "")
+        proxyItem.target = self
+        if BeeConfig.isLocalProxyEndpoint(store.config.endpoint) { proxyItem.state = .on }
+        sub.addItem(proxyItem)
+
+        let tokenItem = NSMenuItem(title: "Set Bearer Token...", action: #selector(promptForToken), keyEquivalent: "")
+        tokenItem.target = self
+        sub.addItem(tokenItem)
+
+        sub.addItem(NSMenuItem.separator())
+
+        let freqItem = NSMenuItem(title: "Schedule: \(formatFrequency(store.config.syncIntervalMinutes))", action: nil, keyEquivalent: "")
+        let freqSub = NSMenu()
+        for (label, val) in [
+            ("Every 1 minute", 1),
+            ("Every 5 minutes (Recommended)", 5),
+            ("Every 15 minutes", 15),
+            ("Daily (24 hours)", 1440),
+            ("Weekly", 10080),
+            ("Manual Only", 0)
+        ] {
+            let fi = NSMenuItem(title: label, action: #selector(setFrequency(_:)), keyEquivalent: "")
+            fi.target = self
+            fi.tag = val
+            if store.config.syncIntervalMinutes == val { fi.state = .on }
+            freqSub.addItem(fi)
+        }
+        freqItem.submenu = freqSub
+        sub.addItem(freqItem)
+
+        let countItem = NSMenuItem(title: "Menu Display Limit: \(limit)", action: nil, keyEquivalent: "")
+        let countSub = NSMenu()
+        for opt in [5, 10, 15, 20, 25, 50, 100] {
+            let ci = NSMenuItem(title: opt >= 100 ? "All (100)" : "\(opt) Conversations", action: #selector(setRecordingsCount(_:)), keyEquivalent: "")
+            ci.target = self
+            ci.tag = opt
+            if limit == opt { ci.state = .on }
+            countSub.addItem(ci)
+        }
+        countItem.submenu = countSub
+        sub.addItem(countItem)
+
+        let changeFolderItem = NSMenuItem(title: "Change Exports Folder...", action: #selector(changeStorageFolder), keyEquivalent: "")
+        changeFolderItem.target = self
+        sub.addItem(changeFolderItem)
+
+        sub.addItem(NSMenuItem.separator())
+
+        let iconStyleItem = NSMenuItem(title: "Menu Bar Icon: \(store.config.menuBarIconStyle.displayName)", action: nil, keyEquivalent: "")
+        let iconSub = NSMenu()
+        for shape in BeeMenuBarIconShape.allCases {
+            let shi = NSMenuItem(title: shape.displayName, action: #selector(setMenuBarIconShape(_:)), keyEquivalent: "")
+            shi.target = self
+            shi.representedObject = shape.rawValue
+            if store.config.menuBarIconShape == shape {
+                shi.state = .on
+            }
+            iconSub.addItem(shi)
+        }
+        iconSub.addItem(NSMenuItem.separator())
+        for style in BeeMenuBarIconStyle.allCases {
+            let si = NSMenuItem(title: style.displayName, action: #selector(setMenuBarIconStyle(_:)), keyEquivalent: "")
+            si.target = self
+            si.representedObject = style.rawValue
+            if !isRainbowMode && store.config.menuBarIconStyle == style {
+                si.state = .on
+            }
+            iconSub.addItem(si)
+        }
+        iconStyleItem.submenu = iconSub
+        sub.addItem(iconStyleItem)
+
+        root.submenu = sub
+        return root
+    }
+
+    private func buildActivityLogSubmenu(store: BeeStore) -> NSMenuItem {
+        let root = NSMenuItem(title: "Status & Activity Log", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+
+        if store.activityLog.isEmpty {
+            let empty = NSMenuItem(title: "No activity recorded yet", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            sub.addItem(empty)
+        } else {
+            let tf = DateFormatter()
+            tf.dateFormat = "HH:mm"
+            for ev in store.activityLog.prefix(8) {
+                let icon: String
+                switch ev.level {
+                case .success: icon = "✓"
+                case .warning: icon = "⚠"
+                case .error: icon = "✕"
+                case .info: icon = "•"
+                }
+                let detailPart = ev.detail.isEmpty ? "" : " — \(ev.detail)"
+                let title = "[\(tf.string(from: ev.timestamp))] \(icon) \(ev.title)\(detailPart)"
+                let mi = NSMenuItem(title: formatSummaryLine(title, maxLength: 78), action: nil, keyEquivalent: "")
+                mi.isEnabled = false
+                sub.addItem(mi)
+            }
+        }
+
+        sub.addItem(NSMenuItem.separator())
+
+        let copyDiag = NSMenuItem(title: "Copy Diagnostics to Clipboard", action: #selector(copyDiagnostics), keyEquivalent: "")
+        copyDiag.target = self
+        sub.addItem(copyDiag)
+
+        root.submenu = sub
+        return root
     }
 
     // MARK: - Conversation Actions
@@ -532,14 +905,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showNotification(title: "Bee Connection", body: "Switched to Public API.")
     }
 
+    @objc func openRelativeExport(_ sender: NSMenuItem) {
+        guard let rel = sender.representedObject as? String else { return }
+        let fullPath = (BeeStore.shared.config.storageDir as NSString).appendingPathComponent(rel)
+        BeeStore.shared.openFile(atPath: fullPath)
+    }
+
     @objc func testConnection() {
         Task {
-            let engine = BeeSyncEngine(config: BeeStore.shared.config)
-            let res = await engine.testConnection()
+            let res = await BeeStore.shared.checkConnection()
             await MainActor.run {
+                self.updateStatusButtonTooltip()
                 let alert = NSAlert()
-                alert.messageText = res.success ? "Connection Succeeded" : "Connection Failed"
-                alert.informativeText = res.message
+                alert.messageText = res.success ? "Connection Verified" : "Connection Failed"
+                alert.informativeText = res.success
+                    ? "\(res.message)\n\nEndpoint: \(BeeStore.shared.config.endpoint)"
+                    : BeeStore.shared.friendlyErrorGuidance(for: res.message, endpoint: BeeStore.shared.config.endpoint)
                 alert.runModal()
             }
         }
@@ -560,18 +941,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showNotification(title: "Menu Updated", body: "Showing up to \(display) recordings in menu bar.")
     }
 
+    @objc func setMenuBarIconShape(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let shape = BeeMenuBarIconShape(rawValue: raw) else { return }
+        BeeStore.shared.setMenuBarIconShape(shape)
+        updateStatusItemAppearance()
+    }
+
+    @objc func setMenuBarIconStyle(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let style = BeeMenuBarIconStyle(rawValue: raw) else { return }
+        if isRainbowMode { stopRainbowMode() }
+        BeeStore.shared.setMenuBarIconStyle(style)
+        updateStatusItemAppearance()
+    }
+
+    @objc func copyDiagnostics() {
+        let text = BeeStore.shared.buildRedactedDiagnosticsText()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        showNotification(title: "Diagnostics Copied", body: "Redacted status & activity log copied to clipboard.")
+    }
+
     @objc func updateNow() {
         Task {
-            await BeeStore.shared.performSync()
-            showNotification(title: "Bee Sync Complete", body: "Latest conversations and transcripts are current.")
+            let ok = await BeeStore.shared.performSync(fullArchive: false)
+            await MainActor.run {
+                self.updateStatusItemAppearance()
+                if ok {
+                    let report = BeeStore.shared.lastSyncReport
+                    let stats = BeeStore.shared.exportStats
+                    let newCount = report?.newOrUpdatedConversations ?? 0
+                    let body = newCount > 0
+                        ? "Synced \(newCount) new/updated conversation(s) (\(stats.conversations) total), \(stats.journals) journals, \(stats.todos) todos."
+                        : "Everything is up to date (0 new items)."
+                    showNotification(title: "Bee Sync Complete", body: body)
+                } else {
+                    let err = BeeStore.shared.lastSyncError ?? "Check your connection in the menu bar."
+                    let guidance = BeeStore.shared.friendlyErrorGuidance(for: err, endpoint: BeeStore.shared.config.endpoint)
+                    showNotification(title: "Bee Sync Failed", body: guidance)
+                }
+            }
         }
     }
 
     @objc func updateAll() {
         Task {
-            await BeeStore.shared.performSync()
-            showNotification(title: "Bee Archive Synced", body: "All conversations and transcripts are current.")
+            let ok = await BeeStore.shared.performSync(fullArchive: true)
+            await MainActor.run {
+                self.updateStatusItemAppearance()
+                if ok {
+                    let report = BeeStore.shared.lastSyncReport
+                    let stats = BeeStore.shared.exportStats
+                    let newCount = report?.newOrUpdatedConversations ?? 0
+                    showNotification(
+                        title: "Full Archive Synced",
+                        body: "Synced \(newCount) new/updated conversation(s) (\(stats.conversations) total), \(stats.journals) journals, \(stats.todos) todos."
+                    )
+                } else {
+                    let err = BeeStore.shared.lastSyncError ?? "Check your connection in the menu bar."
+                    let guidance = BeeStore.shared.friendlyErrorGuidance(for: err, endpoint: BeeStore.shared.config.endpoint)
+                    showNotification(title: "Archive Sync Failed", body: guidance)
+                }
+            }
         }
+    }
+
+    @objc func openSetupWizard() {
+        if wizardWindow == nil {
+            let win = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            win.center()
+            win.title = "The Bee Bar Setup Wizard"
+            win.isReleasedWhenClosed = false
+            self.wizardWindow = win
+        }
+        let view = SetupWizardView(store: BeeStore.shared) { [weak self] in
+            self?.wizardWindow?.close()
+            self?.updateStatusItemAppearance()
+        }
+        wizardWindow?.contentView = NSHostingView(rootView: view)
+        wizardWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc func openPreferences() {
@@ -586,12 +1041,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             win.title = "The Bee Bar Preferences"
             win.minSize = CGSize(width: 480, height: 500)
             win.isReleasedWhenClosed = false
-            let rootView = SettingsView(store: BeeStore.shared) { [weak win] in
-                win?.close()
-            }
-            win.contentView = NSHostingView(rootView: rootView)
             self.preferencesWindow = win
         }
+        let rootView = SettingsView(store: BeeStore.shared) { [weak self] in
+            self?.preferencesWindow?.close()
+            self?.updateStatusItemAppearance()
+        }
+        preferencesWindow?.contentView = NSHostingView(rootView: rootView)
         BeeStore.shared.showingSettings = true
         preferencesWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -709,6 +1165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        statusItem.menu = nil
         SummaryPreviewPanel.shared.hide()
     }
 }

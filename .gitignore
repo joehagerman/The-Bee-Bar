@@ -4,6 +4,9 @@ node_modules/
 *.app/
 BeeBar/.build/
 BeeBar/BeeBar.app/
+Releases/
+BeeBar/Releases/
+*.dmg
 
 # Configuration, Secrets & Local User Data
 *.env

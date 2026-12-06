@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.dmg">
-    <img src="https://img.shields.io/badge/Download-The_Bee_Bar_v1.1.0_(DMG)-blue?style=for-the-badge&logo=apple" alt="Download DMG">
+    <img src="https://img.shields.io/badge/Download-The_Bee_Bar_v1.2.0_(DMG)-blue?style=for-the-badge&logo=apple" alt="Download DMG">
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.zip">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.1.0-blue?style=flat-square" alt="Version 1.1.0">
+  <img src="https://img.shields.io/badge/Version-1.2.0-blue?style=flat-square" alt="Version 1.2.0">
   <img src="https://img.shields.io/badge/Platform-macOS_13.0+-lightgrey?style=flat-square" alt="Platform: macOS 13.0+">
   <img src="https://img.shields.io/badge/Architecture-Universal_(Apple_Silicon_%26_Intel)-lightgrey?style=flat-square" alt="Architecture: Universal">
   <img src="https://img.shields.io/badge/Language-Swift_6-orange?style=flat-square" alt="Language: Swift 6">
@@ -38,7 +38,9 @@
 
 **The Bee Bar** is a lightweight, native macOS status bar utility designed for users of the [Bee.computer](https://bee.computer) wearable microphone and assistant.
 
-Running quietly in the macOS menu bar (`LSUIElement`), The Bee Bar synchronizes audio recordings, conversational transcripts, executive summaries, journals, action items, and memory facts into clean local Markdown (`.md`) and raw JSON (`.json`) files. It also integrates directly with the Google Gemini API to generate customized, high-impact executive summaries with a real-time streaming telemetry terminal.
+Running quietly in the macOS menu bar (`LSUIElement`), The Bee Bar synchronizes spoken conversations and verbatim transcripts, executive summaries, journals, action items, and memory facts into clean local Markdown (`.md`) and raw JSON (`.json`) files. It also integrates directly with the Google Gemini API to generate customized, high-impact executive summaries with a real-time streaming telemetry terminal.
+
+See [FAQ.md](FAQ.md) for answers to common questions about Gatekeeper, cloud polling, Voice Notes vs. Conversations, and deleted-item policies.
 
 ---
 
@@ -101,8 +103,8 @@ All official release builds and changelogs are available on the [GitHub Releases
 
 ### Step 1: Install the Application
 1. Download [**The-Bee-Bar-macOS.dmg**](https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.dmg) (or [**The-Bee-Bar-macOS.zip**](https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.zip)).
-2. Open the disk image (or extract the zip) and drag **The Bee Bar.app** into `/Applications`.
-3. Launch **The Bee Bar** from Applications or Spotlight. A striped bee icon will appear in the top-right macOS menu bar.
+2. Open the disk image (or extract the zip) and drag **BeeBar.app** into `/Applications`.
+3. Launch **BeeBar.app** from Applications or Spotlight. A bee icon (`🐝`) will appear in the top-right macOS menu bar, and the **Setup Wizard** will open automatically on first launch.
 
 #### First-Launch Authorization (macOS Gatekeeper)
 The Bee Bar is digitally signed with an official Apple Developer ID (`Developer ID Application: Joseph Hagerman`). When downloading applications directly from GitHub rather than the Mac App Store, macOS attaches a download quarantine flag (`com.apple.quarantine`) and prompts for confirmation on first launch:
@@ -118,7 +120,20 @@ To launch:
 
 ### Step 2: Configure Bee Connection
 
-#### Option A: Local Proxy Mode (Recommended)
+The **Setup Wizard** walks through both options automatically on first launch (or can be re-opened anytime from **Setup Wizard...** in the menu bar):
+
+#### Option A: Public Cloud API Mode (Recommended — No Terminal Required)
+1. Open the Bee iOS app &rarr; **Settings**.
+2. Tap **App Version** 5 times to unlock **Developer Mode**.
+3. Copy your **Bearer Token**.
+   *(Note: Developer Mode token copy is currently iOS-only. Android users should use Local Proxy Mode below via `bee login`.)*
+4. In The Bee Bar Preferences, select **Public Cloud API (Recommended — No Terminal)**.
+5. Paste your token into the **Bearer Token** field.
+6. Click **Verify Connection (GET /v1/me)** and click **Save Settings**.
+
+*(If you already completed `bee login --qr` in Terminal, you can also extract your token from macOS Keychain with `security find-generic-password -s "bee-cli" -a "token:prod" -w`.)*
+
+#### Option B: Local Proxy Mode (CLI / Advanced)
 1. Install the Bee CLI if not already present on your Mac:
    ```bash
    npm install -g @beeai/cli
@@ -133,19 +148,8 @@ To launch:
    bee proxy
    ```
    Keep this terminal process running.
-4. Click **The Bee Bar** menu icon &rarr; **Preferences...** &rarr; select **Local Proxy (8787)**.
+4. Click **The Bee Bar** menu icon &rarr; **Preferences...** &rarr; select **Local Proxy (8787 — CLI / Advanced)**.
 5. Click **Verify Connection (GET /v1/me)** to confirm pairing, then click **Save Settings**.
-
-#### Option B: Public Cloud API Mode
-1. **Extract your token from macOS Keychain** (since you already completed `bee login --qr`):
-   ```bash
-   security find-generic-password -s "bee-cli" -a "token:prod" -w
-   ```
-   *(macOS will prompt for your Mac password to grant Keychain access, then print your full token).*
-   *Alternatively, in your Bee mobile app: Settings &rarr; tap version 5 times &rarr; Developer Mode &rarr; copy Bearer token.*
-2. In The Bee Bar Preferences, select **Public Cloud API**.
-3. Paste your token into the **Bearer Token** field.
-4. Click **Verify Connection (GET /v1/me)** and click **Save Settings**.
 
 ### Step 3: Configure Google Gemini AI (Optional)
 1. In Preferences, switch to the **Gemini AI** tab.
@@ -163,9 +167,9 @@ All data is stored locally on your Mac (default path: `~/Documents/Bee Exports`)
 ```text
 ~/Documents/Bee Exports/
   ├── conversations/
-  │     ├── conv_<id>.md         Formatted Markdown with summary and speaker dialogue
-  │     ├── conv_<id>.json       Full raw JSON payload from Bee API
-  │     └── conv_<id>_gemini.md  Cached Gemini AI executive summaries (timestamp-aligned)
+  │     ├── <id>.md         Formatted Markdown with summary and speaker dialogue
+  │     ├── <id>.json       Full raw JSON payload from Bee API
+  │     └── <id>_gemini_brief.md  Cached Gemini AI executive summaries (timestamp-aligned)
   ├── transcripts/
   │     ├── <id>_transcript.txt  Plain-text verbatim audio transcript (timestamp-aligned)
   │     └── <id>_transcript.md  Markdown verbatim audio transcript (timestamp-aligned)
@@ -181,6 +185,7 @@ All data is stored locally on your Mac (default path: `~/Documents/Bee Exports`)
   ├── facts/
   │     ├── facts.md             Memory bank facts summary
   │     └── facts.json
+  ├── _archived/                 Archived deleted conversations (when Archive & Hide is enabled)
   └── metadata.json              Fast local index with parsed timestamps
 ```
 

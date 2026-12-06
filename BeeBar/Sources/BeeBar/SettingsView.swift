@@ -16,6 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case connection = "Connection & Proxy"
     case general = "Sync & Menu"
     case gemini = "Gemini AI"
+    case activity = "Activity & Status"
 
     var id: String { rawValue }
 }
@@ -34,13 +35,21 @@ struct SettingsView: View {
     @State private var token: String = ""
     @State private var isShowingToken: Bool = false
     @State private var testResultText: String? = nil
+    @State private var testResultSucceeded: Bool = false
     @State private var isTesting: Bool = false
     @State private var copiedCommandBanner: String? = nil
+    @State private var diagnosticsCopiedBanner: Bool = false
 
     // Sync & Menu State
     @State private var storageDir: String = ""
     @State private var syncInterval: Int = 5
     @State private var maxItemsToShow: Int = 15
+    @State private var entitySyncOptions: BeeEntitySyncOptions = BeeEntitySyncOptions()
+    @State private var deletedItemsPolicy: DeletedItemsPolicy = .keepLocally
+    @State private var menuBarIconStyle: BeeMenuBarIconStyle = .emoji
+    @State private var menuBarIconShape: BeeMenuBarIconShape = .emoji
+    @State private var iconPreviewClicks: [Date] = []
+    @State private var rainbowUnlockedBanner: Bool = false
 
     // Gemini State
     @State private var geminiApiKey: String = ""
@@ -73,6 +82,8 @@ struct SettingsView: View {
                         syncAndMenuTabContent
                     case .gemini:
                         geminiTabContent
+                    case .activity:
+                        activityTabContent
                     }
                 }
                 .padding(20)
@@ -121,37 +132,59 @@ struct SettingsView: View {
 
     private var connectionTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
+            // Live Connection & Sync Status Card
+            liveStatusCard
+
             // Connection Presets
             VStack(alignment: .leading, spacing: 6) {
                 Text("Connection Mode")
                     .font(.subheadline)
                     .fontWeight(.semibold)
 
-                HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     Button(action: {
-                        endpoint = BeeConfig.defaultEndpoint
+                        endpoint = BeeConfig.publicCloudEndpoint
                     }) {
                         HStack(spacing: 6) {
-                            Image(systemName: endpoint.contains("8787") ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(endpoint.contains("8787") ? Color.amber : .secondary)
-                            Text("Local Proxy (8787)")
+                            Image(systemName: !BeeConfig.isLocalProxyEndpoint(endpoint) ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(!BeeConfig.isLocalProxyEndpoint(endpoint) ? Color.amber : .secondary)
+                            Text("Public Cloud API (Recommended — No Terminal)")
                         }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
 
                     Button(action: {
-                        endpoint = BeeConfig.publicCloudEndpoint
+                        endpoint = BeeConfig.defaultEndpoint
                     }) {
                         HStack(spacing: 6) {
-                            Image(systemName: endpoint.contains("developer.bee.amazon.dev") ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(endpoint.contains("developer.bee.amazon.dev") ? Color.amber : .secondary)
-                            Text("Public Cloud API")
+                            Image(systemName: BeeConfig.isLocalProxyEndpoint(endpoint) ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(BeeConfig.isLocalProxyEndpoint(endpoint) ? Color.amber : .secondary)
+                            Text("Local Proxy (8787 — CLI / Advanced)")
                         }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
                 }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("No Terminal Required (Public Cloud API):")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                    Text("1. Open the Bee iOS app → Settings.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text("2. Tap App Version 5 times to unlock Developer Mode.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text("3. Copy your Bearer Token, paste it below, and click Verify Connection.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text("Note: Developer Mode token copy is currently iOS-only. Android users should use Local Proxy Mode via `bee login`.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .padding(.top, 4)
             }
 
             // Endpoint URL Input
@@ -205,8 +238,13 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
 
-            // Token Retrieval Helper Box
-            tokenRetrievalGuideCard
+            // Token Retrieval Helper Box (Collapsed for non-CLI users)
+            DisclosureGroup("Advanced: Extract Token from macOS Keychain (CLI users)") {
+                tokenRetrievalGuideCard
+                    .padding(.top, 6)
+            }
+            .font(.caption)
+            .fontWeight(.medium)
 
             // Test Connection Button & Status
             VStack(alignment: .leading, spacing: 6) {
@@ -231,7 +269,7 @@ struct SettingsView: View {
                 if let res = testResultText {
                     Text(res)
                         .font(.callout)
-                        .foregroundColor(res.contains("Connected") ? .green : .red)
+                        .foregroundColor(testResultSucceeded ? .green : .red)
                         .padding(.vertical, 2)
                 }
             }
@@ -507,9 +545,120 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
 
-                Text("The Bee Bar automatically polls for new Bee conversations and updates timestamps in the background.")
+                Text("The Bee Bar checks Bee's cloud servers on the selected schedule for new conversations and updates.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
+            }
+
+            Divider()
+
+            // Additional Bee Entities (P1)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Additional Bee Entities to Sync")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+
+                Toggle("Journals (Voice Notes)", isOn: $entitySyncOptions.journals)
+                Toggle("Todos", isOn: $entitySyncOptions.todos)
+                Toggle("Facts", isOn: $entitySyncOptions.facts)
+                Toggle("Daily Summaries", isOn: $entitySyncOptions.dailySummaries)
+
+                Text("Exports each enabled entity type into its own subfolder inside your Exports Storage Folder.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+
+            Divider()
+
+            // Deleted Conversations Policy (P2)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("When deleted in Bee")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+
+                Picker("Deleted Conversations:", selection: $deletedItemsPolicy) {
+                    ForEach(DeletedItemsPolicy.allCases, id: \.self) { policy in
+                        Text(policy.displayName).tag(policy)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Text(deletedItemsPolicy.helperText)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+
+            Divider()
+
+            // Menu Bar Icon Style & Easter Egg
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Menu Bar Icon Style")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+
+                HStack(spacing: 12) {
+                    Button(action: {
+                        let now = Date()
+                        iconPreviewClicks.append(now)
+                        iconPreviewClicks = iconPreviewClicks.filter { now.timeIntervalSince($0) <= 3.0 }
+                        if iconPreviewClicks.count >= 5 {
+                            iconPreviewClicks.removeAll()
+                            rainbowUnlockedBanner.toggle()
+                            if let delegate = NSApp.delegate as? AppDelegate {
+                                delegate.toggleRainbowMode()
+                            }
+                        }
+                    }) {
+                        Image(nsImage: BeeIcon.createBeeMenuBarIcon(
+                            style: menuBarIconStyle,
+                            state: .connected,
+                            shape: menuBarIconShape,
+                            appearance: NSApp.effectiveAppearance
+                        ))
+                        .frame(width: 28, height: 28)
+                        .background(Color(NSColor.controlBackgroundColor))
+                        .cornerRadius(6)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Option-click the menu bar icon anytime to cycle styles.")
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("Icon Shape:", selection: $menuBarIconShape) {
+                            ForEach(BeeMenuBarIconShape.allCases, id: \.self) { shape in
+                                Text(shape.displayName).tag(shape)
+                            }
+                        }
+                        .pickerStyle(.menu)
+
+                        Picker("Icon Style:", selection: $menuBarIconStyle) {
+                            ForEach(BeeMenuBarIconStyle.allCases, id: \.self) { style in
+                                Text(style.displayName).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .onChange(of: menuBarIconStyle) { _ in
+                            rainbowUnlockedBanner = false
+                            if let delegate = NSApp.delegate as? AppDelegate {
+                                delegate.stopRainbowMode()
+                            }
+                        }
+                    }
+                }
+
+                if rainbowUnlockedBanner {
+                    Text("🐝 Rainbow Hive unlocked! (⌥-click menu bar icon to exit)")
+                        .font(.caption2)
+                        .foregroundColor(Color.amber)
+                } else if menuBarIconStyle == .statusDynamic {
+                    Text("Green: Connected · Blue: Syncing · Purple: Gemini · Orange: Warning · Red: Offline")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                } else {
+                    Text("Tip: Hold Option (⌥) and click the menu bar 🐝 icon to cycle styles.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
             }
         }
     }
@@ -642,6 +791,148 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Live Status Card & Activity Tab
+
+    private var liveStatusCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Circle()
+                    .fill(store.isGeneratingGeminiSummary ? Color.purple : (store.isSyncing ? Color.blue : (store.isConnected ? Color.green : Color.red)))
+                    .frame(width: 9, height: 9)
+                Text(store.isGeneratingGeminiSummary ? "Generating Gemini Summary..." : (store.isSyncing ? "Syncing..." : (store.isConnected ? (store.connectionDetails == "Connected: Bee Account" ? "Connected" : store.connectionDetails) : "Offline / Needs Setup")))
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                Spacer()
+                Button("Verify Now") {
+                    Task { _ = await store.checkConnection() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Setup Wizard...") {
+                    store.showingSettings = false
+                    onClose?()
+                    if let delegate = NSApp.delegate as? AppDelegate {
+                        delegate.openSetupWizard()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 12) {
+                Text("Last sync: \(store.lastSyncTimeText)")
+                if let err = store.lastSyncError {
+                    Text("• Error: \(err)")
+                        .foregroundColor(.red)
+                        .lineLimit(1)
+                } else if let warnings = store.lastSyncReport?.warnings, !warnings.isEmpty {
+                    Text("• \(warnings.count) warning(s)")
+                        .foregroundColor(.orange)
+                }
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+        }
+        .padding(12)
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.65))
+        .cornerRadius(8)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.2)))
+    }
+
+    private var activityTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Local Export Counts")
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                    Text("\(store.exportStats.conversations) conversations · \(store.exportStats.journals) journals · \(store.exportStats.todos) todos · \(store.exportStats.facts) facts · \(store.exportStats.dailies) daily")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                if diagnosticsCopiedBanner {
+                    Text("Copied!")
+                        .font(.caption)
+                        .foregroundColor(.green)
+                }
+                Button("Copy Diagnostics") {
+                    let text = store.buildRedactedDiagnosticsText()
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    diagnosticsCopiedBanner = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        diagnosticsCopiedBanner = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Divider()
+
+            Text("Recent Activity")
+                .font(.subheadline)
+                .fontWeight(.semibold)
+
+            if store.activityLog.isEmpty {
+                Text("No sync activity recorded in this session yet.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(store.activityLog.prefix(15)) { ev in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: iconForLevel(ev.level))
+                                .foregroundColor(colorForLevel(ev.level))
+                                .font(.caption)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(ev.title)
+                                        .font(.caption)
+                                        .fontWeight(.medium)
+                                    Spacer()
+                                    Text(DateFormatter.localizedString(from: ev.timestamp, dateStyle: .none, timeStyle: .medium))
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                if !ev.detail.isEmpty {
+                                    Text(ev.detail)
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        .padding(8)
+                        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
+                        .cornerRadius(6)
+                    }
+                }
+            }
+        }
+    }
+
+    private func iconForLevel(_ level: ActivityLevel) -> String {
+        switch level {
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.octagon.fill"
+        case .info: return "info.circle.fill"
+        }
+    }
+
+    private func colorForLevel(_ level: ActivityLevel) -> Color {
+        switch level {
+        case .success: return .green
+        case .warning: return .orange
+        case .error: return .red
+        case .info: return .blue
+        }
+    }
+
     // MARK: - Footer Bar
 
     private var footerBar: some View {
@@ -677,6 +968,10 @@ struct SettingsView: View {
         self.storageDir = store.config.storageDir
         self.syncInterval = store.config.syncIntervalMinutes
         self.maxItemsToShow = store.config.maxItemsToShow
+        self.entitySyncOptions = store.config.entitySyncOptions
+        self.deletedItemsPolicy = store.config.deletedItemsPolicy
+        self.menuBarIconStyle = store.config.menuBarIconStyle
+        self.menuBarIconShape = store.config.menuBarIconShape
         self.geminiApiKey = store.config.geminiApiKey
         self.geminiModel = store.config.geminiModel
         self.geminiPrompt = store.config.geminiPrompt
@@ -733,10 +1028,11 @@ struct SettingsView: View {
     private func testConnection() {
         isTesting = true
         testResultText = nil
+        testResultSucceeded = false
 
         let testCfg = BeeConfig(
-            endpoint: endpoint,
-            token: token,
+            endpoint: endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
+            token: token.trimmingCharacters(in: .whitespacesAndNewlines),
             storageDir: storageDir,
             syncIntervalMinutes: syncInterval,
             maxItemsToShow: maxItemsToShow
@@ -747,6 +1043,7 @@ struct SettingsView: View {
             let res = await engine.testConnection()
             await MainActor.run {
                 self.isTesting = false
+                self.testResultSucceeded = res.success
                 self.testResultText = res.success ? "Success: \(res.message)" : "Failed: \(res.message)"
             }
         }
@@ -756,9 +1053,16 @@ struct SettingsView: View {
         var updated = store.config
         updated.endpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.storageDir = storageDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDir = storageDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.storageDir = trimmedDir.isEmpty
+            ? BeeConfig.defaultStorageDirectory
+            : (trimmedDir as NSString).expandingTildeInPath
         updated.syncIntervalMinutes = syncInterval
         updated.maxItemsToShow = maxItemsToShow
+        updated.entitySyncOptions = entitySyncOptions
+        updated.deletedItemsPolicy = deletedItemsPolicy
+        updated.menuBarIconStyle = menuBarIconStyle
+        updated.menuBarIconShape = menuBarIconShape
         updated.geminiApiKey = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.geminiModel = geminiModel.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.geminiPrompt = geminiPrompt.trimmingCharacters(in: .whitespacesAndNewlines)

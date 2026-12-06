@@ -2,52 +2,237 @@
 //  BeeIcon.swift
 //  BeeBar
 //
-//  Provides the custom monochrome template icon for the macOS status bar item.
-//  Configured with `isTemplate = true` so macOS automatically adapts the icon
-//  tint across Light Mode, Dark Mode, and active menu highlight states.
+//  Renders Retina-sharp U+1F41D (🐝) menu bar icons in 4 selectable styles
+//  (White Monochrome, Emoji Colored, All Yellow, Dynamic Status), custom-hue
+//  easter-egg variants, and the macOS squircle App Icon.
 //
 
 import AppKit
 
-/// Factory for creating the BeeBar menu bar status item icon.
+/// Visual state for the menu bar icon and status badge.
+public enum BeeStatusIndicatorState: Sendable {
+    case connected
+    case syncing
+    case summarizing
+    case warning
+    case offline
+}
+
 public enum BeeIcon {
+    private static let iconPointSize = NSSize(width: 20, height: 20)
+    private static let beeGlyph = "\u{1F41D}"
 
-    // MARK: - Embedded Fallback Asset
-
-    /// Base64-encoded @2x (44x44px) PNG representation of the custom stylized Bee template icon.
-    /// Features dual antennae dots, a triangular head, tapering horizontal body stripes, and a pointed stinger.
-    private static let base64CustomTrayIcon = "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"
-
-    /// Standard optical point size for the status bar icon.
-    private static let iconPointSize = NSSize(width: 19, height: 19)
-
-    // MARK: - Icon Construction
-
-    /// Loads and returns the BeeBar status item template icon.
-    ///
-    /// Resolution order:
-    /// 1. App bundle `Resources/trayTemplate@2x.png` or `trayTemplate.png`
-    /// 2. Embedded base64 PNG representation (`base64CustomTrayIcon`)
-    /// 3. Empty template fallback of `iconPointSize`
+    /// Default icon helper for backward compatibility.
+    @MainActor
     public static func createIcon() -> NSImage {
-        let bundle = Bundle.main
-        if let url = bundle.url(forResource: "trayTemplate@2x", withExtension: "png")
-            ?? bundle.url(forResource: "trayTemplate", withExtension: "png"),
+        createBeeMenuBarIcon(style: .emoji, state: .connected)
+    }
+
+    /// Renders the menu bar icon at 20x20pt (@2x) for the given style, status state, and shape.
+    @MainActor
+    public static func createBeeMenuBarIcon(
+        style: BeeMenuBarIconStyle,
+        state: BeeStatusIndicatorState,
+        shape: BeeMenuBarIconShape = .emoji,
+        appearance: NSAppearance? = nil
+    ) -> NSImage {
+        switch style {
+        case .emoji:
+            if shape == .classic,
+               let url = Bundle.main.url(forResource: "trayTemplate@2x", withExtension: "png")
+                ?? Bundle.main.url(forResource: "trayTemplate", withExtension: "png"),
+               let img = NSImage(contentsOf: url) {
+                img.size = iconPointSize
+                img.isTemplate = true
+                return img
+            }
+            return renderBaseShape(shape, size: iconPointSize)
+        case .white:
+            let isLight = appearance?.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+            return renderTintedShape(
+                shape: shape,
+                color: .white,
+                size: iconPointSize,
+                addOutlineForLightMode: isLight
+            )
+        case .yellow:
+            let yellow = NSColor(red: 250 / 255, green: 204 / 255, blue: 21 / 255, alpha: 1.0)
+            return renderTintedShape(shape: shape, color: yellow, size: iconPointSize, addOutlineForLightMode: false)
+        case .statusDynamic:
+            return renderTintedShape(shape: shape, color: color(for: state), size: iconPointSize, addOutlineForLightMode: false)
+        }
+    }
+
+    /// Renders the menu bar icon tinted with a custom rainbow hue (used by Rainbow Hive easter egg).
+    @MainActor
+    public static func createBeeMenuBarIcon(customHue: CGFloat, shape: BeeMenuBarIconShape = .emoji) -> NSImage {
+        let color = NSColor(hue: customHue, saturation: 0.9, brightness: 0.98, alpha: 1.0)
+        return renderTintedShape(shape: shape, color: color, size: iconPointSize, addOutlineForLightMode: false)
+    }
+
+    /// Renders a polished macOS squircle App Icon with centered `U+1F41D` (`🐝`).
+    @MainActor
+    public static func createAppIconImage(size: CGFloat = 512) -> NSImage {
+        let targetSize = NSSize(width: size, height: size)
+        let image = NSImage(size: targetSize)
+        image.lockFocus()
+
+        let rect = NSRect(origin: .zero, size: targetSize)
+        let inset = size * 0.04
+        let iconRect = rect.insetBy(dx: inset, dy: inset)
+        let cornerRadius = iconRect.width * 0.225
+        let path = NSBezierPath(roundedRect: iconRect, xRadius: cornerRadius, yRadius: cornerRadius)
+
+        // Rich dark-slate-to-warm-amber honey gradient
+        let gradient = NSGradient(colors: [
+            NSColor(red: 28 / 255, green: 25 / 255, blue: 23 / 255, alpha: 1.0),
+            NSColor(red: 69 / 255, green: 45 / 255, blue: 14 / 255, alpha: 1.0),
+            NSColor(red: 180 / 255, green: 105 / 255, blue: 14 / 255, alpha: 1.0)
+        ])
+        gradient?.draw(in: path, angle: -55)
+
+        // Subtle inner highlight border
+        NSColor(white: 1.0, alpha: 0.22).setStroke()
+        path.lineWidth = max(1.5, size * 0.008)
+        path.stroke()
+
+        // Centered high-res U+1F41D (🐝)
+        let fontSize = size * 0.56
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont(name: "Apple Color Emoji", size: fontSize) ?? NSFont.systemFont(ofSize: fontSize)
+        ]
+        let str = NSAttributedString(string: beeGlyph, attributes: attrs)
+        let strSize = str.size()
+        let drawPoint = NSPoint(
+            x: (size - strSize.width) / 2.0,
+            y: (size - strSize.height) / 2.0 - size * 0.02
+        )
+        str.draw(at: drawPoint)
+
+        image.unlockFocus()
+        return image
+    }
+
+    // MARK: - Private Helpers
+
+    private static func color(for state: BeeStatusIndicatorState) -> NSColor {
+        switch state {
+        case .connected:   return NSColor(red: 34 / 255, green: 197 / 255, blue: 94 / 255, alpha: 1.0)   // #22C55E
+        case .syncing:     return NSColor(red: 59 / 255, green: 130 / 255, blue: 246 / 255, alpha: 1.0)  // #3B82F6
+        case .summarizing: return NSColor(red: 168 / 255, green: 85 / 255, blue: 247 / 255, alpha: 1.0)  // #A855F7
+        case .warning:     return NSColor(red: 249 / 255, green: 115 / 255, blue: 22 / 255, alpha: 1.0)  // #F97316
+        case .offline:     return NSColor(red: 239 / 255, green: 68 / 255, blue: 68 / 255, alpha: 1.0)   // #EF4444
+        }
+    }
+
+    private static func renderEmojiBee(size: NSSize) -> NSImage {
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let bitmap = rep else { return NSImage(size: size) }
+        bitmap.size = size
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        let font = NSFont(name: "Apple Color Emoji", size: 15.5) ?? NSFont.systemFont(ofSize: 15.5)
+        let attr = NSAttributedString(string: beeGlyph, attributes: [.font: font])
+        let strSize = attr.size()
+        attr.draw(at: NSPoint(x: (size.width - strSize.width) / 2, y: (size.height - strSize.height) / 2))
+        NSGraphicsContext.restoreGraphicsState()
+
+        let img = NSImage(size: size)
+        img.addRepresentation(bitmap)
+        img.isTemplate = false
+        return img
+    }
+
+    private static func renderBaseShape(_ shape: BeeMenuBarIconShape, size: NSSize) -> NSImage {
+        if shape == .classic,
+           let url = Bundle.main.url(forResource: "trayTemplate@2x", withExtension: "png")
+            ?? Bundle.main.url(forResource: "trayTemplate", withExtension: "png"),
            let img = NSImage(contentsOf: url) {
-            img.size = iconPointSize
-            img.isTemplate = true
+            img.size = size
+            img.isTemplate = false
             return img
         }
+        return renderEmojiBee(size: size)
+    }
 
-        if let data = Data(base64Encoded: base64CustomTrayIcon),
-           let img = NSImage(data: data) {
-            img.size = iconPointSize
-            img.isTemplate = true
-            return img
+    private static func renderTintedShape(
+        shape: BeeMenuBarIconShape,
+        color: NSColor,
+        size: NSSize,
+        addOutlineForLightMode: Bool
+    ) -> NSImage {
+        let baseImage = renderBaseShape(shape, size: size)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let bitmap = rep else { return baseImage }
+        bitmap.size = size
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        let rect = NSRect(origin: .zero, size: size)
+        baseImage.draw(in: rect)
+        color.setFill()
+        rect.fill(using: .sourceAtop)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let tinted = NSImage(size: size)
+        tinted.addRepresentation(bitmap)
+        tinted.isTemplate = false
+
+        if !addOutlineForLightMode {
+            return tinted
         }
 
-        let fallback = NSImage(size: iconPointSize)
-        fallback.isTemplate = true
-        return fallback
+        let outlineRep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let finalBitmap = outlineRep else { return tinted }
+        finalBitmap.size = size
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: finalBitmap)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor(white: 0.0, alpha: 0.65)
+        shadow.shadowBlurRadius = 1.4
+        shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+        shadow.set()
+        tinted.draw(in: rect)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let finalImg = NSImage(size: size)
+        finalImg.addRepresentation(finalBitmap)
+        finalImg.isTemplate = false
+        return finalImg
     }
 }
