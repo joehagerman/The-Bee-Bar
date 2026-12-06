@@ -47,6 +47,7 @@ public final class GeminiProgressModal: NSObject {
 
     private var dismissTimer: Timer?
     private var currentTask: Task<Void, Never>?
+    private var activeSessionID = UUID()
     private var elapsedSeconds: Double = 0.0
     private var isTimerPaused: Bool = false
     private var lastGeneratedSummary: String = ""
@@ -202,6 +203,9 @@ public final class GeminiProgressModal: NSObject {
         elapsedSeconds = 0.0
         isTimerPaused = false
         lastGeneratedSummary = ""
+        let sessionID = UUID()
+        self.activeSessionID = sessionID
+        BeeStore.shared.isGeneratingGeminiSummary = true
 
         titleLabel.stringValue = "Gemini AI Summary Console"
         subtitleLabel.stringValue = "\(conv.title) • \(model)"
@@ -233,14 +237,21 @@ public final class GeminiProgressModal: NSObject {
         appendTerminalLog("[ENGINE] Model selected: \(model)")
 
         currentTask = Task { [weak self] in
+            defer {
+                Task { @MainActor in
+                    if self?.activeSessionID == sessionID {
+                        BeeStore.shared.isGeneratingGeminiSummary = false
+                    }
+                }
+            }
             do {
                 let responseText = try await GeminiService.shared.summarize(
                     text: sourceText,
                     apiKey: apiKey,
                     model: model,
                     prePrompt: prePrompt,
-                    onLog: { message in
-                        Task { @MainActor in
+                    onLog: { [weak self] message in
+                        Task { @MainActor [weak self] in
                             self?.appendTerminalLog(message)
                         }
                     }
@@ -401,6 +412,7 @@ public final class GeminiProgressModal: NSObject {
         dismissTimer?.invalidate()
         dismissTimer = nil
         currentTask?.cancel()
+        BeeStore.shared.isGeneratingGeminiSummary = false
         panel.orderOut(nil)
     }
 }

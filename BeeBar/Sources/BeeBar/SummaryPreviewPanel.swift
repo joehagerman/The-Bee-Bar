@@ -46,7 +46,7 @@ public final class SummaryPreviewPanel: NSObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.hidesOnDeactivate = true
+        panel.hidesOnDeactivate = false
 
         visualEffectView = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: defaultWidth, height: defaultHeight))
         visualEffectView.material = .popover
@@ -133,6 +133,7 @@ public final class SummaryPreviewPanel: NSObject {
         }
 
         textView.string = summary.isEmpty ? "No summary text captured for this conversation." : summary
+        textView.scrollToBeginningOfDocument(nil)
 
         let panelHeight: CGFloat = min(max(320, menuFrame.height), 460)
         var screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)

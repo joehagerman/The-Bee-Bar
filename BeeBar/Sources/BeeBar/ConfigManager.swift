@@ -15,6 +15,12 @@ public struct BeeConfig: Codable, Sendable {
     public static let defaultEndpoint = "http://127.0.0.1:8787"
     public static let publicCloudEndpoint = "https://api.developer.bee.amazon.dev"
     public static let defaultGeminiModel = "gemini-2.5-flash"
+
+    /// Returns `true` when the given endpoint targets a local `bee proxy` instance.
+    public static func isLocalProxyEndpoint(_ endpoint: String) -> Bool {
+        let lower = endpoint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains(":8787")
+    }
     public static let defaultMaxItemsToShow = 15
     public static let defaultGeminiPrompt = """
 You are an elite executive intelligence assistant. Analyze and summarize the following conversation transcript into a comprehensive, highly descriptive executive intelligence report:
@@ -50,6 +56,11 @@ Break down each major topic discussed in descriptive detail:
     public var geminiModel: String
     public var geminiPrompt: String
     public var maxItemsToShow: Int
+    public var entitySyncOptions: BeeEntitySyncOptions
+    public var deletedItemsPolicy: DeletedItemsPolicy
+    public var hasCompletedOnboarding: Bool
+    public var menuBarIconStyle: BeeMenuBarIconStyle
+    public var menuBarIconShape: BeeMenuBarIconShape
 
     /// Default exports directory (`~/Documents/Bee Exports`).
     public static var defaultStorageDirectory: String {
@@ -59,7 +70,7 @@ Break down each major topic discussed in descriptive detail:
     }
 
     public init(
-        endpoint: String = BeeConfig.defaultEndpoint,
+        endpoint: String = BeeConfig.publicCloudEndpoint,
         token: String = "",
         storageDir: String = "",
         syncIntervalMinutes: Int = 5,
@@ -67,17 +78,28 @@ Break down each major topic discussed in descriptive detail:
         geminiApiKey: String = "",
         geminiModel: String = BeeConfig.defaultGeminiModel,
         geminiPrompt: String = BeeConfig.defaultGeminiPrompt,
-        maxItemsToShow: Int = BeeConfig.defaultMaxItemsToShow
+        maxItemsToShow: Int = BeeConfig.defaultMaxItemsToShow,
+        entitySyncOptions: BeeEntitySyncOptions = BeeEntitySyncOptions(),
+        deletedItemsPolicy: DeletedItemsPolicy = .keepLocally,
+        hasCompletedOnboarding: Bool = false,
+        menuBarIconStyle: BeeMenuBarIconStyle = .emoji,
+        menuBarIconShape: BeeMenuBarIconShape = .emoji
     ) {
-        self.endpoint = endpoint.isEmpty ? BeeConfig.defaultEndpoint : endpoint
+        self.endpoint = endpoint.isEmpty ? BeeConfig.publicCloudEndpoint : endpoint
         self.token = token
-        self.storageDir = storageDir.isEmpty ? BeeConfig.defaultStorageDirectory : storageDir
+        let rawDir = storageDir.isEmpty ? BeeConfig.defaultStorageDirectory : storageDir
+        self.storageDir = (rawDir as NSString).expandingTildeInPath
         self.syncIntervalMinutes = syncIntervalMinutes
         self.lastSyncedAt = lastSyncedAt
         self.geminiApiKey = geminiApiKey
         self.geminiModel = geminiModel.isEmpty ? BeeConfig.defaultGeminiModel : geminiModel
         self.geminiPrompt = geminiPrompt.isEmpty ? BeeConfig.defaultGeminiPrompt : geminiPrompt
         self.maxItemsToShow = maxItemsToShow > 0 ? maxItemsToShow : BeeConfig.defaultMaxItemsToShow
+        self.entitySyncOptions = entitySyncOptions
+        self.deletedItemsPolicy = deletedItemsPolicy
+        self.hasCompletedOnboarding = hasCompletedOnboarding
+        self.menuBarIconStyle = menuBarIconStyle
+        self.menuBarIconShape = menuBarIconShape
     }
 }
 
@@ -116,11 +138,24 @@ public final class ConfigManager: Sendable {
                 var geminiModel: String?
                 var geminiPrompt: String?
                 var maxItemsToShow: Int?
+                var entitySyncOptions: BeeEntitySyncOptions?
+                var deletedItemsPolicy: DeletedItemsPolicy?
+                var hasCompletedOnboarding: Bool?
+                var menuBarIconStyle: BeeMenuBarIconStyle?
+                var menuBarIconShape: BeeMenuBarIconShape?
             }
 
             let decoded = try JSONDecoder().decode(PartialConfig.self, from: data)
+            let resolvedStorageDir = ((decoded.storageDir ?? BeeConfig.defaultStorageDirectory) as NSString).expandingTildeInPath
+            let metadataExists = FileManager.default.fileExists(
+                atPath: (resolvedStorageDir as NSString).appendingPathComponent("metadata.json")
+            )
+            let inferredOnboarded = !(decoded.token ?? "").isEmpty
+                || decoded.lastSyncedAt != nil
+                || BeeConfig.isLocalProxyEndpoint(decoded.endpoint ?? "")
+                || metadataExists
             return BeeConfig(
-                endpoint: decoded.endpoint ?? BeeConfig.defaultEndpoint,
+                endpoint: decoded.endpoint ?? BeeConfig.publicCloudEndpoint,
                 token: decoded.token ?? "",
                 storageDir: decoded.storageDir ?? BeeConfig.defaultStorageDirectory,
                 syncIntervalMinutes: decoded.syncIntervalMinutes ?? 5,
@@ -128,7 +163,12 @@ public final class ConfigManager: Sendable {
                 geminiApiKey: decoded.geminiApiKey ?? ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "",
                 geminiModel: decoded.geminiModel ?? BeeConfig.defaultGeminiModel,
                 geminiPrompt: decoded.geminiPrompt ?? BeeConfig.defaultGeminiPrompt,
-                maxItemsToShow: decoded.maxItemsToShow ?? BeeConfig.defaultMaxItemsToShow
+                maxItemsToShow: decoded.maxItemsToShow ?? BeeConfig.defaultMaxItemsToShow,
+                entitySyncOptions: decoded.entitySyncOptions ?? BeeEntitySyncOptions(),
+                deletedItemsPolicy: decoded.deletedItemsPolicy ?? .keepLocally,
+                hasCompletedOnboarding: decoded.hasCompletedOnboarding ?? inferredOnboarded,
+                menuBarIconStyle: decoded.menuBarIconStyle ?? .emoji,
+                menuBarIconShape: decoded.menuBarIconShape ?? .emoji
             )
         } catch {
             return BeeConfig()
@@ -144,20 +184,30 @@ public final class ConfigManager: Sendable {
                 existingDict = json
             }
 
+            let cleanDir = (config.storageDir as NSString).expandingTildeInPath
             existingDict["endpoint"] = config.endpoint
             existingDict["token"] = config.token
-            existingDict["storageDir"] = config.storageDir
+            existingDict["storageDir"] = cleanDir
             existingDict["syncIntervalMinutes"] = config.syncIntervalMinutes
+            existingDict["hasCompletedOnboarding"] = config.hasCompletedOnboarding
             existingDict["geminiApiKey"] = config.geminiApiKey
             existingDict["geminiModel"] = config.geminiModel
             existingDict["geminiPrompt"] = config.geminiPrompt
             existingDict["maxItemsToShow"] = config.maxItemsToShow
+            existingDict["deletedItemsPolicy"] = config.deletedItemsPolicy.rawValue
+            existingDict["menuBarIconStyle"] = config.menuBarIconStyle.rawValue
+            existingDict["menuBarIconShape"] = config.menuBarIconShape.rawValue
+            if let syncOptsData = try? JSONEncoder().encode(config.entitySyncOptions),
+               let syncOptsDict = try? JSONSerialization.jsonObject(with: syncOptsData) as? [String: Any] {
+                existingDict["entitySyncOptions"] = syncOptsDict
+            }
             if let last = config.lastSyncedAt {
                 existingDict["lastSyncedAt"] = last
             }
 
             let outData = try JSONSerialization.data(withJSONObject: existingDict, options: [.prettyPrinted])
             try outData.write(to: configURL, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
         } catch {
             print("Failed to save config: \(error)")
         }

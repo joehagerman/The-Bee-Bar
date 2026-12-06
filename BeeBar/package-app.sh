@@ -14,6 +14,13 @@ if [ -d "$DIR/Resources" ]; then
     cp -R "$DIR/Resources/"* "$STAGE_APP/Contents/Resources/"
 fi
 
+echo "Generating AppIcon.icns..."
+PREVIEW_PNG=""
+if [ -d "$DIR/../assets" ]; then
+    PREVIEW_PNG="$DIR/../assets/AppIcon.png"
+fi
+swift "$DIR/scripts/generate_app_icon.swift" "$STAGE_APP/Contents/Resources/AppIcon.icns" "$PREVIEW_PNG"
+
 cp "$DIR/.build/release/BeeBar" "$STAGE_APP/Contents/MacOS/BeeBar"
 chmod +x "$STAGE_APP/Contents/MacOS/BeeBar"
 
@@ -30,10 +37,12 @@ cat <<EOF > "$STAGE_APP/Contents/Info.plist"
     <string>The Bee Bar</string>
     <key>CFBundleDisplayName</key>
     <string>The Bee Bar</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>1.2.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSSupportsAutomaticTermination</key>
@@ -54,14 +63,16 @@ echo "Cleaning extended attributes..."
 xattr -c "$STAGE_APP" 2>/dev/null || true
 xattr -rc "$STAGE_APP" 2>/dev/null || true
 
-SIGNING_IDENTITY=$(security find-identity -p codesigning -v | grep "Developer ID Application" | head -n 1 | awk -F '"' '{print $2}')
+if [ -z "$SIGNING_IDENTITY" ]; then
+    SIGNING_IDENTITY=$(security find-identity -p codesigning -v | grep "Developer ID Application" | head -n 1 | awk -F '"' '{print $2}')
+fi
 if [ -z "$SIGNING_IDENTITY" ]; then
     SIGNING_IDENTITY=$(security find-identity -p codesigning -v | grep "Apple Development" | head -n 1 | awk -F '"' '{print $2}')
 fi
 
 if [ -n "$SIGNING_IDENTITY" ]; then
     echo "Signing with Apple Developer Certificate: $SIGNING_IDENTITY"
-    codesign --force --deep --options runtime --entitlements "$DIR/BeeBar.entitlements" --sign "$SIGNING_IDENTITY" "$STAGE_APP"
+    codesign --force --deep --options runtime --timestamp --entitlements "$DIR/BeeBar.entitlements" --sign "$SIGNING_IDENTITY" "$STAGE_APP"
 else
     echo "No Apple Developer Certificate found in Keychain. Using ad-hoc signature..."
     codesign --force --deep --sign - "$STAGE_APP"
