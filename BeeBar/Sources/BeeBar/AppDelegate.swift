@@ -3,7 +3,7 @@
 //  BeeBar
 //
 //  Main application delegate managing the macOS menu bar NSStatusItem, dynamic NSMenu
-//  construction, left-side hover summary preview panel, clipboard actions, Gemini AI
+//  construction, left-side hover summary preview panel, clipboard actions, Apple FM
 //  summarization triggers, and Preferences window lifecycle.
 //
 
@@ -207,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let store = BeeStore.shared
         let state: BeeStatusIndicatorState
-        if store.isGeneratingGeminiSummary {
+        if store.isGeneratingSummary || store.isAutoSummarizingBatch {
             state = .summarizing
         } else if store.isSyncing {
             state = .syncing
@@ -289,8 +289,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let store = BeeStore.shared
         let mode = BeeConfig.isLocalProxyEndpoint(store.config.endpoint) ? "Local Proxy" : "Cloud API"
         let line1: String
-        if store.isGeneratingGeminiSummary {
-            line1 = "The Bee Bar — Generating Gemini Summary..."
+        if store.isGeneratingSummary {
+            line1 = "The Bee Bar — Generating On-Device Summary..."
+        } else if store.isAutoSummarizingBatch {
+            line1 = "The Bee Bar — Auto-Summarizing (\(store.batchSummaryCompletedCount)/\(store.batchSummaryTotalCount))..."
         } else if store.isSyncing {
             let pct = Int(store.syncProgress * 100)
             line1 = "The Bee Bar — Syncing (\(pct)%): \(store.syncMessage)"
@@ -331,6 +333,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let statusTitle: String
         let statusSymbol: String
         let statusColor: NSColor
+
+        if store.isAutoSummarizingBatch {
+            let batchItem = NSMenuItem(
+                title: formatSummaryLine("Auto-Summarizing (\(store.batchSummaryCompletedCount)/\(store.batchSummaryTotalCount)): \(store.batchSummaryCurrentTitle)", maxLength: 68),
+                action: nil,
+                keyEquivalent: ""
+            )
+            batchItem.isEnabled = false
+            menu.addItem(batchItem)
+
+            let pauseBatch = NSMenuItem(title: "Pause Auto-Summarize", action: #selector(pauseAutoAFMBatch), keyEquivalent: "")
+            pauseBatch.target = self
+            menu.addItem(pauseBatch)
+        } else if store.config.autoSummarizeWithAFM, let reason = store.batchPauseReason {
+            let pauseReasonItem = NSMenuItem(title: "Auto-Summarize: \(reason)", action: nil, keyEquivalent: "")
+            pauseReasonItem.isEnabled = false
+            menu.addItem(pauseReasonItem)
+        }
 
         if store.isSyncing {
             let pct = Int(store.syncProgress * 100)
@@ -470,16 +490,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let titlePart = formatSummaryLine(firstLine.isEmpty ? conv.title : firstLine, maxLength: 46)
         let itemTitle = "\(titlePart)  ·  \(conv.relativeDateString)"
 
-        let item = NSMenuItem(title: itemTitle, action: #selector(copySummary(_:)), keyEquivalent: "")
+        let hasAFMBrief = BeeStore.shared.afmBriefConversationIDs.contains(conv.id)
+        let rowAction: Selector = hasAFMBrief ? #selector(copyAFMBrief(_:)) : #selector(copySummary(_:))
+        let item = NSMenuItem(title: itemTitle, action: rowAction, keyEquivalent: "")
         item.target = self
         item.representedObject = conv
+        if hasAFMBrief,
+           let sparkleImg = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "Apple FM Brief")?
+            .withSymbolConfiguration(.init(paletteColors: [.systemPurple])) {
+            item.image = sparkleImg
+        }
 
         let submenu = NSMenu()
-        let actions: [(String, Selector)] = [
-            ("Copy Summary", #selector(copySummary(_:))),
-            ("Copy Verbatim Transcript", #selector(copyTranscript(_:))),
-            ("Generate Gemini Summary (\(BeeStore.shared.config.geminiModel))", #selector(summarizeWithGemini(_:)))
-        ]
+        let actions: [(String, Selector)]
+        if hasAFMBrief {
+            actions = [
+                ("Copy Apple FM Brief", #selector(copyAFMBrief(_:))),
+                ("Open Apple FM Brief (.md)", #selector(openAFMBrief(_:))),
+                ("Copy Bee Summary", #selector(copySummary(_:))),
+                ("Copy Verbatim Transcript", #selector(copyTranscript(_:))),
+                ("Regenerate Apple FM Summary", #selector(summarizeWithAFM(_:)))
+            ]
+        } else {
+            actions = [
+                ("Copy Summary", #selector(copySummary(_:))),
+                ("Copy Verbatim Transcript", #selector(copyTranscript(_:))),
+                ("Generate On-Device Summary (Apple FM)", #selector(summarizeWithAFM(_:)))
+            ]
+        }
         for (title, sel) in actions {
             let sub = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             sub.target = self
@@ -700,40 +738,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showNotification(title: "Transcript Copied", body: "\(conv.title) transcript copied to clipboard.")
     }
 
-    /// Opens the floating `GeminiProgressModal` to summarize the conversation transcript with the selected Gemini model
+    /// Opens the floating `SummaryProgressModal` to summarize the conversation transcript using on-device Apple Foundation Models
     /// and copies the complete response to the clipboard.
-    @objc func summarizeWithGemini(_ sender: NSMenuItem) {
+    @objc func pauseAutoAFMBatch() {
+        BeeStore.shared.stopAutoAFMBatch()
+        updateStatusItemAppearance()
+    }
+
+    @objc func copyAFMBrief(_ sender: NSMenuItem) {
+        guard let conv = sender.representedObject as? BeeConversationItem else { return }
+        let path = conv.afmBriefPath(storageDir: BeeStore.shared.config.storageDir)
+        guard let content = try? String(contentsOfFile: path, encoding: .utf8), !content.isEmpty else {
+            showNotification(title: "Brief Not Found", body: "No saved Apple FM brief was found for this conversation.")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(content, forType: .string)
+        showNotification(title: "Apple FM Brief Copied", body: "Copied \(content.count) characters to clipboard.")
+    }
+
+    @objc func openAFMBrief(_ sender: NSMenuItem) {
+        guard let conv = sender.representedObject as? BeeConversationItem else { return }
+        BeeStore.shared.openFile(atPath: conv.afmBriefPath(storageDir: BeeStore.shared.config.storageDir))
+    }
+
+    @objc func summarizeWithAFM(_ sender: NSMenuItem) {
         guard let conv = sender.representedObject as? BeeConversationItem else { return }
         let store = BeeStore.shared
 
-        var apiKey = store.config.geminiApiKey
-        if apiKey.isEmpty {
-            apiKey = promptForGeminiKey()
-            guard !apiKey.isEmpty else { return }
+        let availability = AFMService.shared.checkAvailability()
+        guard availability.isReady else {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = availability.displayTitle
+            alert.informativeText = availability.guidanceText
+            alert.runModal()
+            return
         }
 
-        let txtPath = conv.transcriptTextPath(storageDir: store.config.storageDir)
-        var sourceText = ""
-        if FileManager.default.fileExists(atPath: txtPath),
-           let content = try? String(contentsOfFile: txtPath, encoding: .utf8), !content.isEmpty {
-            sourceText = content
-        } else {
-            let mdPath = conv.markdownPath(storageDir: store.config.storageDir)
-            if FileManager.default.fileExists(atPath: mdPath),
-               let mdContent = try? String(contentsOfFile: mdPath, encoding: .utf8), !mdContent.isEmpty {
-                sourceText = mdContent
-            } else {
-                sourceText = conv.summarySnippet ?? conv.title
-            }
-        }
-
-        GeminiProgressModal.shared.startSummarization(
+        let sourceText = conv.buildCleanAFMTranscript(storageDir: store.config.storageDir)
+        SummaryProgressModal.shared.startSummarization(
             conv: conv,
             sourceText: sourceText,
-            apiKey: apiKey,
-            model: store.config.geminiModel,
             storageDir: store.config.storageDir,
-            prePrompt: store.config.geminiPrompt
+            prePrompt: store.config.summaryPrompt
         )
     }
 
@@ -1090,43 +1138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 showNotification(title: "Token Pasted & Saved", body: "Bearer token updated from clipboard.")
             }
         }
-    }
-
-    private func promptForGeminiKey() -> String {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "Gemini API Key Needed"
-        alert.informativeText = "Paste your Google Gemini API key to enable instant AI summarization:"
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
-        input.placeholderString = "Paste API key (AIzaSy...)"
-        input.stringValue = BeeStore.shared.config.geminiApiKey
-        input.isEditable = true
-        input.isSelectable = true
-        alert.accessoryView = input
-
-        alert.addButton(withTitle: "Save & Summarize")
-        alert.addButton(withTitle: "Paste from Clipboard")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = input
-
-        let resp = alert.runModal()
-        if resp == .alertFirstButtonReturn {
-            let key = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !key.isEmpty {
-                var updated = BeeStore.shared.config
-                updated.geminiApiKey = key
-                BeeStore.shared.updateConfig(updated)
-                return key
-            }
-        } else if resp == .alertSecondButtonReturn {
-            if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
-                var updated = BeeStore.shared.config
-                updated.geminiApiKey = clip
-                BeeStore.shared.updateConfig(updated)
-                return clip
-            }
-        }
-        return ""
     }
 
     private func showNotification(title: String, body: String) {

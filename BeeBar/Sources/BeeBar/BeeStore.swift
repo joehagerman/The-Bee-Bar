@@ -9,6 +9,7 @@
 import Foundation
 import AppKit
 import Combine
+import IOKit.ps
 
 /// Local export counts surfaced in the menu bar dashboard.
 public struct LocalExportStats: Sendable {
@@ -41,12 +42,33 @@ public final class BeeStore: ObservableObject {
     @Published public var lastSyncReport: BeeSyncReport? = nil
     @Published public var activityLog: [BeeActivityEvent] = []
     @Published public var nextScheduledSyncDate: Date? = nil
-    @Published public var isGeneratingGeminiSummary: Bool = false
+    @Published public var isGeneratingSummary: Bool = false {
+        didSet {
+            guard oldValue != isGeneratingSummary else { return }
+            if isGeneratingSummary && isAutoSummarizingBatch {
+                wasBatchPreemptedByManual = true
+                stopAutoAFMBatch()
+            } else if !isGeneratingSummary && wasBatchPreemptedByManual && config.autoSummarizeWithAFM && !isAutoSummarizingBatch {
+                wasBatchPreemptedByManual = false
+                startAutoAFMBatch()
+            }
+        }
+    }
+    @Published public var afmBriefConversationIDs: Set<String> = []
+    @Published public var isAutoSummarizingBatch: Bool = false
+    @Published public var batchSummaryCompletedCount: Int = 0
+    @Published public var batchSummaryTotalCount: Int = 0
+    @Published public var batchSummaryCurrentTitle: String = ""
+    @Published public var batchPauseReason: String? = nil
 
     // MARK: - Private Properties
 
     private let syncEngine: BeeSyncEngine
     private var syncTimer: Timer?
+    private var batchSummaryTask: Task<Void, Never>?
+    private var activeBatchSessionID = UUID()
+    private var wasBatchPreemptedByManual = false
+    private var powerObserver: NSObjectProtocol?
 
     // MARK: - Initialization
 
@@ -69,6 +91,23 @@ public final class BeeStore: ObservableObject {
         } else {
             self.isConnected = false
             self.connectionDetails = "Needs Setup"
+        }
+
+        if loadedConfig.autoSummarizeWithAFM {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                self?.startAutoAFMBatch()
+            }
+        }
+
+        powerObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handlePowerStateChange()
+            }
         }
     }
 
@@ -155,6 +194,13 @@ public final class BeeStore: ObservableObject {
             return files.filter { $0.hasSuffix(ext) }.count
         }
 
+        let convFiles = (try? fm.contentsOfDirectory(atPath: base.appendingPathComponent("conversations"))) ?? []
+        var briefIDs = Set<String>()
+        for f in convFiles where f.hasSuffix("_afm_brief.md") {
+            briefIDs.insert(String(f.dropLast("_afm_brief.md".count)))
+        }
+        self.afmBriefConversationIDs = briefIDs
+
         var stats = LocalExportStats()
         stats.conversations = conversations.count
         stats.journals = countFiles("journals", ".md")
@@ -209,6 +255,9 @@ public final class BeeStore: ObservableObject {
                 recordActivity(.success, title: fullArchive ? "Full archive sync complete" : "Sync complete", detail: summaryDetail)
             } else {
                 recordActivity(.warning, title: "Sync completed with \(report.warnings.count) warning(s)", detail: report.warnings.joined(separator: "; "))
+            }
+            if config.autoSummarizeWithAFM {
+                startAutoAFMBatch()
             }
             return true
         } catch {
@@ -304,9 +353,183 @@ public final class BeeStore: ObservableObject {
 
     public func recordActivity(_ level: ActivityLevel, title: String, detail: String = "") {
         let event = BeeActivityEvent(level: level, title: title, detail: detail)
-        activityLog.insert(event, at: 0)
+        self.activityLog.insert(event, at: 0)
         if activityLog.count > 25 {
             activityLog = Array(activityLog.prefix(25))
+        }
+    }
+
+    // MARK: - Apple FM Brief Index & Background Batch Runner
+
+    public func markAFMBriefSaved(conversationID: String) {
+        afmBriefConversationIDs.insert(conversationID)
+    }
+
+    public func setAutoSummarizeSettings(enabled: Bool, pauseOnBattery: Bool) {
+        self.config.autoSummarizeWithAFM = enabled
+        self.config.pauseAutoSummarizeOnBattery = pauseOnBattery
+        ConfigManager.shared.save(self.config)
+        if enabled {
+            startAutoAFMBatch()
+        } else {
+            wasBatchPreemptedByManual = false
+            batchPauseReason = nil
+            stopAutoAFMBatch()
+        }
+    }
+
+    public func currentPowerPauseReason() -> String? {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return "Paused (Low Power Mode)"
+        }
+        if config.pauseAutoSummarizeOnBattery,
+           let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let sourceType = IOPSGetProvidingPowerSourceType(info)?.takeRetainedValue() as String?,
+           sourceType == kIOPSBatteryPowerValue {
+            return "Paused on battery power"
+        }
+        return nil
+    }
+
+    private func handlePowerStateChange() {
+        if let reason = currentPowerPauseReason() {
+            if isAutoSummarizingBatch {
+                batchPauseReason = reason
+                stopAutoAFMBatch(clearPauseReason: false)
+                recordActivity(.info, title: "Auto-Summarize paused", detail: reason)
+            }
+        } else {
+            batchPauseReason = nil
+            if config.autoSummarizeWithAFM && !isAutoSummarizingBatch && !isGeneratingSummary {
+                startAutoAFMBatch()
+            }
+        }
+    }
+
+    public func startAutoAFMBatch(ignorePowerGuard: Bool = false) {
+        guard !isAutoSummarizingBatch, !isGeneratingSummary else { return }
+
+        if !ignorePowerGuard, let pauseReason = currentPowerPauseReason() {
+            self.batchPauseReason = pauseReason
+            recordActivity(.info, title: "Auto-Summarize deferred", detail: pauseReason)
+            return
+        }
+        self.batchPauseReason = nil
+
+        let availability = AFMService.shared.checkAvailability()
+        guard availability.isReady else {
+            recordActivity(.warning, title: "Auto-Summarize skipped", detail: availability.displayTitle)
+            return
+        }
+
+        let pending = conversations
+            .filter { !afmBriefConversationIDs.contains($0.id) }
+            .sorted { ($0.createdDate ?? .distantPast) > ($1.createdDate ?? .distantPast) }
+
+        guard !pending.isEmpty else { return }
+
+        let sessionID = UUID()
+        activeBatchSessionID = sessionID
+        isAutoSummarizingBatch = true
+        batchSummaryCompletedCount = 0
+        batchSummaryTotalCount = pending.count
+        batchSummaryCurrentTitle = pending.first?.title ?? ""
+
+        let storageDir = config.storageDir
+        let prompt = config.summaryPrompt
+
+        batchSummaryTask = Task { [weak self] in
+            guard let self = self else { return }
+            var succeededCount = 0
+
+            for (idx, conv) in pending.enumerated() {
+                if Task.isCancelled || self.isGeneratingSummary || self.activeBatchSessionID != sessionID { break }
+
+                if !ignorePowerGuard, let reason = self.currentPowerPauseReason() {
+                    await MainActor.run {
+                        if self.activeBatchSessionID == sessionID {
+                            self.batchPauseReason = reason
+                            self.isAutoSummarizingBatch = false
+                            self.batchSummaryCurrentTitle = ""
+                            self.recordActivity(.info, title: "Auto-Summarize paused", detail: reason)
+                        }
+                    }
+                    return
+                }
+
+                await MainActor.run {
+                    if self.activeBatchSessionID == sessionID {
+                        self.batchSummaryCurrentTitle = conv.title
+                    }
+                }
+
+                let sourceText = await Task.detached(priority: .utility) {
+                    conv.buildCleanAFMTranscript(storageDir: storageDir)
+                }.value
+
+                guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+
+                do {
+                    let brief = try await AFMService.shared.summarize(
+                        transcript: sourceText,
+                        title: conv.title,
+                        prePrompt: prompt,
+                        onLog: { _ in }
+                    )
+                    if Task.isCancelled || self.isGeneratingSummary || self.activeBatchSessionID != sessionID { break }
+
+                    try await Task.detached(priority: .utility) {
+                        let outPath = conv.afmBriefPath(storageDir: storageDir)
+                        let convDir = (outPath as NSString).deletingLastPathComponent
+                        try FileManager.default.createDirectory(atPath: convDir, withIntermediateDirectories: true)
+                        try brief.write(toFile: outPath, atomically: true, encoding: .utf8)
+                        if let fileDate = conv.createdDate {
+                            try? FileManager.default.setAttributes([
+                                .creationDate: fileDate,
+                                .modificationDate: fileDate
+                            ], ofItemAtPath: outPath)
+                        }
+                    }.value
+
+                    succeededCount += 1
+                    let currentSucceeded = succeededCount
+                    await MainActor.run {
+                        if self.activeBatchSessionID == sessionID {
+                            self.markAFMBriefSaved(conversationID: conv.id)
+                            self.batchSummaryCompletedCount = currentSucceeded
+                        }
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.recordActivity(.warning, title: "Batch summary failed: \(conv.title)", detail: error.localizedDescription)
+                    }
+                }
+
+                if idx + 1 < pending.count {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                }
+            }
+
+            let finalSucceeded = succeededCount
+            await MainActor.run {
+                guard self.activeBatchSessionID == sessionID else { return }
+                self.isAutoSummarizingBatch = false
+                self.batchSummaryCurrentTitle = ""
+                if finalSucceeded > 0 {
+                    self.recordActivity(.success, title: "Background Apple FM batch finished", detail: "Summarized \(finalSucceeded) conversation(s)")
+                }
+            }
+        }
+    }
+
+    public func stopAutoAFMBatch(clearPauseReason: Bool = true) {
+        activeBatchSessionID = UUID()
+        batchSummaryTask?.cancel()
+        batchSummaryTask = nil
+        isAutoSummarizingBatch = false
+        batchSummaryCurrentTitle = ""
+        if clearPauseReason {
+            batchPauseReason = nil
         }
     }
 
@@ -325,11 +548,11 @@ public final class BeeStore: ObservableObject {
     }
 
     public func buildRedactedDiagnosticsText() -> String {
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         let mode = BeeConfig.isLocalProxyEndpoint(config.endpoint) ? "Local Proxy" : "Public Cloud API"
         let tokenStatus = config.token.isEmpty ? "Not set" : "Configured (redacted)"
-        let geminiStatus = config.geminiApiKey.isEmpty ? "Not set" : "Configured (redacted)"
+        let afmStatus = AFMService.shared.checkAvailability().displayTitle
 
         var lines: [String] = [
             "The Bee Bar Diagnostics (Redacted)",
@@ -338,7 +561,8 @@ public final class BeeStore: ObservableObject {
             "Connection Mode: \(mode)",
             "Endpoint: \(config.endpoint)",
             "Bearer Token: \(tokenStatus)",
-            "Gemini API Key: \(geminiStatus)",
+            "Apple FM Status: \(afmStatus)",
+            "Auto-Summarize: \(config.autoSummarizeWithAFM ? "Enabled" : "Disabled") (Pause on Battery: \(config.pauseAutoSummarizeOnBattery ? "Yes" : "No"))",
             "Connected: \(isConnected ? "Yes" : "No") (\(connectionDetails))",
             "Last Sync: \(lastSyncTimeText)",
             "Last Error: \(lastSyncError ?? "None")",

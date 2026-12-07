@@ -4,7 +4,7 @@
 //
 //  SwiftUI preferences view allowing users to configure the Bee API endpoint,
 //  Bearer token, local exports folder, number of menu bar recordings to show,
-//  Google Gemini API key, dynamic Gemini model version, custom Gemini pre-prompt,
+//  on-device Apple Foundation Models availability, custom summary pre-prompt,
 //  and background sync frequency.
 //
 
@@ -15,7 +15,7 @@ import AppKit
 enum SettingsTab: String, CaseIterable, Identifiable {
     case connection = "Connection & Proxy"
     case general = "Sync & Menu"
-    case gemini = "Gemini AI"
+    case appleFM = "Apple FM"
     case activity = "Activity & Status"
 
     var id: String { rawValue }
@@ -51,14 +51,15 @@ struct SettingsView: View {
     @State private var iconPreviewClicks: [Date] = []
     @State private var rainbowUnlockedBanner: Bool = false
 
-    // Gemini State
-    @State private var geminiApiKey: String = ""
-    @State private var geminiModel: String = BeeConfig.defaultGeminiModel
-    @State private var geminiPrompt: String = BeeConfig.defaultGeminiPrompt
-    @State private var availableModels: [GeminiModelInfo] = []
-    @State private var isLoadingModels: Bool = false
-    @State private var modelLoadStatus: String? = nil
-    @State private var isShowingGeminiKey: Bool = false
+    // Apple FM State
+    @State private var afmStatus: AFMAvailabilityStatus = AFMService.shared.checkAvailability()
+    @State private var summaryPrompt: String = BeeConfig.defaultSummaryPrompt
+    @State private var lastCheckedAt: Date? = nil
+    @State private var isTestingAFM: Bool = false
+    @State private var afmTestResult: String? = nil
+    @State private var afmTestSucceeded: Bool = false
+    @State private var autoSummarizeWithAFM: Bool = false
+    @State private var pauseAutoSummarizeOnBattery: Bool = true
 
     // MARK: - Body
 
@@ -80,8 +81,8 @@ struct SettingsView: View {
                         connectionTabContent
                     case .general:
                         syncAndMenuTabContent
-                    case .gemini:
-                        geminiTabContent
+                    case .appleFM:
+                        appleFMTabContent
                     case .activity:
                         activityTabContent
                     }
@@ -651,7 +652,7 @@ struct SettingsView: View {
                         .font(.caption2)
                         .foregroundColor(Color.amber)
                 } else if menuBarIconStyle == .statusDynamic {
-                    Text("Green: Connected · Blue: Syncing · Purple: Gemini · Orange: Warning · Red: Offline")
+                    Text("Green: Connected · Blue: Syncing · Purple: Apple FM · Orange: Warning · Red: Offline")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 } else {
@@ -663,131 +664,147 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Tab 3: Gemini AI Content
+    // MARK: - Tab 3: Apple FM Content
 
-    private var geminiTabContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // API Key
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Google Gemini API Key")
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
+    private var appleFMTabContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Apple Intelligence / AFM Availability")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
 
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(afmStatus.isReady ? Color.green : Color.orange)
+                        .frame(width: 9, height: 9)
+                    Text(afmStatus.displayTitle)
+                        .font(.callout)
+                        .fontWeight(.medium)
                     Spacer()
+                    if let checked = lastCheckedAt {
+                        Text("Checked \(DateFormatter.localizedString(from: checked, dateStyle: .none, timeStyle: .medium))")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Button("Refresh") {
+                        refreshAFMAvailability()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
 
-                    Button("Paste") {
-                        if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
-                            self.geminiApiKey = clip
-                            fetchModels()
+                    Button(action: runAFMQuickTest) {
+                        if isTestingAFM {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Test Model")
                         }
                     }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .foregroundColor(.accentColor)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isTestingAFM || !afmStatus.isReady)
+                }
+                .padding(10)
+                .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+                .cornerRadius(8)
 
-                    Button(isShowingGeminiKey ? "Hide" : "Show") {
-                        isShowingGeminiKey.toggle()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .foregroundColor(Color.amber)
+                if let testRes = afmTestResult {
+                    Text(testRes)
+                        .font(.caption)
+                        .foregroundColor(afmTestSucceeded ? .green : .red)
                 }
 
-                if isShowingGeminiKey {
-                    TextField("Paste key (AIzaSy...)", text: $geminiApiKey)
-                        .textFieldStyle(.roundedBorder)
-                } else {
-                    SecureField("Paste key (AIzaSy...)", text: $geminiApiKey)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                Text("Obtain an API key from Google AI Studio (aistudio.google.com).")
+                Text(afmStatus.guidanceText)
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
 
             Divider()
 
-            // Model Selection
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Gemini Model Version")
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-
-                    Spacer()
-
-                    if isLoadingModels {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Fetch Models") {
-                            fetchModels()
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                        .foregroundColor(.accentColor)
-                    }
-                }
-
-                Picker("", selection: $geminiModel) {
-                    if availableModels.isEmpty {
-                        Text("Gemini 2.5 Flash (Default)").tag("gemini-2.5-flash")
-                        Text("Gemini 2.5 Pro").tag("gemini-2.5-pro")
-                        Text("Gemini 2.0 Flash").tag("gemini-2.0-flash")
-                        Text("Gemini 2.0 Flash Lite").tag("gemini-2.0-flash-lite")
-                        Text("Gemini 1.5 Flash").tag("gemini-1.5-flash")
-                        Text("Gemini 1.5 Pro").tag("gemini-1.5-pro")
-                    } else {
-                        ForEach(availableModels) { m in
-                            Text(m.readableName).tag(m.shortId)
-                        }
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-
-                if let status = modelLoadStatus {
-                    Text(status)
-                        .font(.caption2)
-                        .foregroundColor(status.contains("Loaded") ? .secondary : .orange)
-                }
-            }
-
-            Divider()
-
-            // Pre-Prompt Configuration
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Pre-Prompt / System Instructions")
                         .font(.subheadline)
                         .fontWeight(.semibold)
-
                     Spacer()
-
                     Button("Reset to Default") {
-                        geminiPrompt = BeeConfig.defaultGeminiPrompt
+                        summaryPrompt = BeeConfig.defaultSummaryPrompt
                     }
                     .buttonStyle(.borderless)
                     .font(.caption)
                     .foregroundColor(Color.amber)
                 }
 
-                Text("This prompt is sent to Google Gemini immediately before the conversation transcript. Customize the structure, tone, or formatting of the executive brief.")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-
-                TextEditor(text: $geminiPrompt)
-                    .font(.system(.body, design: .monospaced))
-                    .frame(minHeight: 130, idealHeight: 150)
-                    .padding(4)
+                TextEditor(text: $summaryPrompt)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(minHeight: 180)
+                    .padding(6)
                     .background(Color(NSColor.textBackgroundColor))
                     .cornerRadius(6)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
-                    )
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+
+                Text("Used by Apple Foundation Models for the final Executive Dossier synthesis pass.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
+
+            Divider()
+
+            // Automated Background Summarization
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Automated Background Summarization")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+
+                Toggle("Automatically summarize all conversations (newest to oldest)", isOn: $autoSummarizeWithAFM)
+
+                Toggle("Pause automatically on battery or Low Power Mode", isOn: $pauseAutoSummarizeOnBattery)
+
+                let total = store.conversations.count
+                let done = store.conversations.filter { store.afmBriefConversationIDs.contains($0.id) }.count
+                Text("\(done) of \(total) conversations have Apple FM briefs")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+
+                if let reason = store.batchPauseReason, !store.isAutoSummarizingBatch {
+                    Text(reason)
+                        .font(.caption2)
+                        .foregroundColor(.orange)
+                }
+
+                if store.isAutoSummarizingBatch {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(
+                            value: Double(store.batchSummaryCompletedCount),
+                            total: Double(max(1, store.batchSummaryTotalCount))
+                        )
+                        .progressViewStyle(.linear)
+                        .tint(Color.purple)
+
+                        HStack {
+                            Text("Summarizing (\(store.batchSummaryCompletedCount)/\(store.batchSummaryTotalCount)): \(store.batchSummaryCurrentTitle)")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("Stop") {
+                                store.stopAutoAFMBatch()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                } else if done < total {
+                    Button("Summarize All Missing Now (Newest → Oldest)") {
+                        store.startAutoAFMBatch(ignorePowerGuard: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!afmStatus.isReady)
+                }
+            }
+        }
+        .onAppear {
+            refreshAFMAvailability()
         }
     }
 
@@ -797,9 +814,9 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Circle()
-                    .fill(store.isGeneratingGeminiSummary ? Color.purple : (store.isSyncing ? Color.blue : (store.isConnected ? Color.green : Color.red)))
+                    .fill((store.isGeneratingSummary || store.isAutoSummarizingBatch) ? Color.purple : (store.isSyncing ? Color.blue : (store.isConnected ? Color.green : Color.red)))
                     .frame(width: 9, height: 9)
-                Text(store.isGeneratingGeminiSummary ? "Generating Gemini Summary..." : (store.isSyncing ? "Syncing..." : (store.isConnected ? (store.connectionDetails == "Connected: Bee Account" ? "Connected" : store.connectionDetails) : "Offline / Needs Setup")))
+                Text(store.isGeneratingSummary ? "Generating On-Device Summary..." : (store.isAutoSummarizingBatch ? "Auto-Summarizing (\(store.batchSummaryCompletedCount)/\(store.batchSummaryTotalCount))..." : (store.isSyncing ? "Syncing..." : (store.isConnected ? (store.connectionDetails == "Connected: Bee Account" ? "Connected" : store.connectionDetails) : "Offline / Needs Setup"))))
                     .font(.subheadline)
                     .fontWeight(.semibold)
                 Spacer()
@@ -972,42 +989,34 @@ struct SettingsView: View {
         self.deletedItemsPolicy = store.config.deletedItemsPolicy
         self.menuBarIconStyle = store.config.menuBarIconStyle
         self.menuBarIconShape = store.config.menuBarIconShape
-        self.geminiApiKey = store.config.geminiApiKey
-        self.geminiModel = store.config.geminiModel
-        self.geminiPrompt = store.config.geminiPrompt
-        if !self.geminiApiKey.isEmpty {
-            fetchModels()
-        }
+        self.summaryPrompt = store.config.summaryPrompt
+        self.autoSummarizeWithAFM = store.config.autoSummarizeWithAFM
+        self.pauseAutoSummarizeOnBattery = store.config.pauseAutoSummarizeOnBattery
+        refreshAFMAvailability()
     }
 
-    private func fetchModels() {
-        let key = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else {
-            modelLoadStatus = "Enter an API key first."
-            return
-        }
-        isLoadingModels = true
-        modelLoadStatus = "Querying available models..."
+    private func refreshAFMAvailability() {
+        self.afmStatus = AFMService.shared.checkAvailability()
+        self.lastCheckedAt = Date()
+    }
+
+    private func runAFMQuickTest() {
+        isTestingAFM = true
+        afmTestResult = nil
+        afmTestSucceeded = false
         Task {
             do {
-                let models = try await GeminiService.shared.fetchAvailableModels(apiKey: key)
+                let elapsed = try await AFMService.shared.runQuickSelfTest()
                 await MainActor.run {
-                    self.isLoadingModels = false
-                    self.availableModels = models
-                    if !models.isEmpty {
-                        self.modelLoadStatus = "Loaded \(models.count) generation models from Google API"
-                        if !models.contains(where: { $0.shortId == self.geminiModel }),
-                           let first = models.first {
-                            self.geminiModel = first.shortId
-                        }
-                    } else {
-                        self.modelLoadStatus = "No text models returned. Using default."
-                    }
+                    isTestingAFM = false
+                    afmTestSucceeded = true
+                    afmTestResult = String(format: "On-device model responded in %.1fs", elapsed)
                 }
             } catch {
                 await MainActor.run {
-                    self.isLoadingModels = false
-                    self.modelLoadStatus = "Could not list models: \(error.localizedDescription)"
+                    isTestingAFM = false
+                    afmTestSucceeded = false
+                    afmTestResult = error.localizedDescription
                 }
             }
         }
@@ -1063,10 +1072,15 @@ struct SettingsView: View {
         updated.deletedItemsPolicy = deletedItemsPolicy
         updated.menuBarIconStyle = menuBarIconStyle
         updated.menuBarIconShape = menuBarIconShape
-        updated.geminiApiKey = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.geminiModel = geminiModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.geminiPrompt = geminiPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.autoSummarizeWithAFM = autoSummarizeWithAFM
+        updated.pauseAutoSummarizeOnBattery = pauseAutoSummarizeOnBattery
+        updated.summaryPrompt = summaryPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         store.updateConfig(updated)
+        if autoSummarizeWithAFM {
+            store.startAutoAFMBatch()
+        } else {
+            store.stopAutoAFMBatch()
+        }
         store.showingSettings = false
         onClose?()
     }

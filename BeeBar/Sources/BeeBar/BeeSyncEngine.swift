@@ -660,7 +660,7 @@ public actor BeeSyncEngine {
             let candidatePaths = [
                 (config.storageDir as NSString).appendingPathComponent("conversations/\(id).md"),
                 (config.storageDir as NSString).appendingPathComponent("conversations/\(id).json"),
-                (config.storageDir as NSString).appendingPathComponent("conversations/\(id)_gemini_brief.md"),
+                (config.storageDir as NSString).appendingPathComponent("conversations/\(id)_afm_brief.md"),
                 (config.storageDir as NSString).appendingPathComponent("transcripts/\(id)_transcript.txt"),
                 (config.storageDir as NSString).appendingPathComponent("transcripts/\(id)_transcript.md")
             ]

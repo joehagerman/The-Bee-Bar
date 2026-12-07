@@ -71,9 +71,117 @@ public struct BeeConversationItem: Identifiable, Codable, Sendable {
         (storageDir as NSString).appendingPathComponent("conversations/\(id).json")
     }
 
-    /// Path to the saved Gemini executive brief (`conversations/<id>_gemini_brief.md`).
-    public func geminiBriefPath(storageDir: String) -> String {
-        (storageDir as NSString).appendingPathComponent("conversations/\(id)_gemini_brief.md")
+    /// Path to the saved Apple FM executive brief (`conversations/<id>_afm_brief.md`).
+    public func afmBriefPath(storageDir: String) -> String {
+        (storageDir as NSString).appendingPathComponent("conversations/\(id)_afm_brief.md")
+    }
+
+    /// Builds a clean, timecode-stripped transcript for Apple FM from `conversations/<id>.json` first,
+    /// falling back to `transcripts/<id>_transcript.txt`, `conversations/<id>.md`, or `summarySnippet`.
+    public func buildCleanAFMTranscript(storageDir: String) -> String {
+        let jPath = jsonPath(storageDir: storageDir)
+        if let jsonTranscript = Self.extractCleanTranscript(fromJSONPath: jPath), !jsonTranscript.isEmpty {
+            return jsonTranscript
+        }
+        let txtPath = transcriptTextPath(storageDir: storageDir)
+        if FileManager.default.fileExists(atPath: txtPath),
+           let content = try? String(contentsOfFile: txtPath, encoding: .utf8), !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return content
+        }
+        let mdPath = markdownPath(storageDir: storageDir)
+        if FileManager.default.fileExists(atPath: mdPath),
+           let mdContent = try? String(contentsOfFile: mdPath, encoding: .utf8), !mdContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return mdContent
+        }
+        return summarySnippet ?? title
+    }
+
+    private static func extractCleanTranscript(fromJSONPath path: String) -> String? {
+        guard FileManager.default.fileExists(atPath: path),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let c = (raw["conversation"] as? [String: Any]) ?? raw
+        var utterances: [[String: Any]] = []
+        if let direct = c["utterances"] as? [[String: Any]], !direct.isEmpty {
+            utterances = direct
+        } else if let trans = c["transcriptions"] as? [[String: Any]] {
+            for t in trans {
+                if let u = t["utterances"] as? [[String: Any]] {
+                    utterances.append(contentsOf: u)
+                }
+            }
+        }
+        guard !utterances.isEmpty else { return nil }
+
+        let timecodeRegex = try? NSRegularExpression(
+            pattern: #"(\[\s*(\d{1,2}:)?\d{1,2}:\d{2}(\s*-\s*(\d{1,2}:)?\d{1,2}:\d{2})?\s*\]|\(\s*(\d{1,2}:)?\d{1,2}:\d{2}(\s*-\s*(\d{1,2}:)?\d{1,2}:\d{2})?\s*\)|\b\d{1,2}:\d{2}:\d{2}(\s*-\s*\d{1,2}:\d{2}:\d{2})?\b|^\s*\d{1,2}:\d{2}\b)"#
+        )
+
+        var blocks: [(speaker: String, text: String)] = []
+        var prevEnd: Double? = nil
+        var prevStart: Double? = nil
+
+        for u in utterances {
+            let speaker = ((u["speaker"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Speaker"
+            var text = (u["text"] as? String) ?? ""
+            if let regex = timecodeRegex {
+                let range = NSRange(text.startIndex..., in: text)
+                text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+            }
+            text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+
+            let startSec = parseUtteranceSeconds(u["start"] ?? u["start_time"] ?? u["spoken_at"] ?? u["timestamp"])
+            let endSec = parseUtteranceSeconds(u["end"] ?? u["end_time"])
+
+            var insertedSilence = false
+            if let curStart = startSec, let referencePrev = prevEnd ?? prevStart {
+                let gap = curStart - referencePrev
+                if gap >= 30.0 {
+                    blocks.append((speaker: "", text: "[\(Int(gap.rounded()))-sec of silence]"))
+                    insertedSilence = true
+                }
+            }
+
+            if !insertedSilence, let last = blocks.last, !last.speaker.isEmpty, last.speaker == speaker {
+                blocks[blocks.count - 1].text += " " + text
+            } else {
+                blocks.append((speaker: speaker, text: text))
+            }
+
+            if let s = startSec { prevStart = s }
+            if let e = endSec { prevEnd = e } else if let s = startSec { prevEnd = s }
+        }
+
+        return blocks.map { block in
+            block.speaker.isEmpty ? block.text : "\(block.speaker): \(block.text)"
+        }.joined(separator: "\n")
+    }
+
+    private static func parseUtteranceSeconds(_ raw: Any?) -> Double? {
+        guard let raw = raw else { return nil }
+        if let d = raw as? Double {
+            return d > 1e11 ? d / 1000.0 : d
+        }
+        if let i = raw as? Int {
+            let d = Double(i)
+            return d > 1e11 ? d / 1000.0 : d
+        }
+        if let s = raw as? String {
+            if let d = Double(s) {
+                return d > 1e11 ? d / 1000.0 : d
+            }
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = iso.date(from: s) { return date.timeIntervalSince1970 }
+            iso.formatOptions = [.withInternetDateTime]
+            return iso.date(from: s)?.timeIntervalSince1970
+        }
+        return nil
     }
 
     /// Path to the plain-text verbatim transcript (`transcripts/<id>_transcript.txt`).

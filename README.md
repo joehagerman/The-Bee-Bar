@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.dmg">
-    <img src="https://img.shields.io/badge/Download-The_Bee_Bar_v1.2.0_(DMG)-blue?style=for-the-badge&logo=apple" alt="Download DMG">
+    <img src="https://img.shields.io/badge/Download-The_Bee_Bar_v1.3.1_(DMG)-blue?style=for-the-badge&logo=apple" alt="Download DMG">
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.zip">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.2.0-blue?style=flat-square" alt="Version 1.2.0">
+  <img src="https://img.shields.io/badge/Version-1.3.1-blue?style=flat-square" alt="Version 1.3.1">
   <img src="https://img.shields.io/badge/Platform-macOS_13.0+-lightgrey?style=flat-square" alt="Platform: macOS 13.0+">
   <img src="https://img.shields.io/badge/Architecture-Universal_(Apple_Silicon_%26_Intel)-lightgrey?style=flat-square" alt="Architecture: Universal">
   <img src="https://img.shields.io/badge/Language-Swift_6-orange?style=flat-square" alt="Language: Swift 6">
@@ -38,7 +38,7 @@
 
 **The Bee Bar** is a lightweight, native macOS status bar utility designed for users of the [Bee.computer](https://bee.computer) wearable microphone and assistant.
 
-Running quietly in the macOS menu bar (`LSUIElement`), The Bee Bar synchronizes spoken conversations and verbatim transcripts, executive summaries, journals, action items, and memory facts into clean local Markdown (`.md`) and raw JSON (`.json`) files. It also integrates directly with the Google Gemini API to generate customized, high-impact executive summaries with a real-time streaming telemetry terminal.
+Running quietly in the macOS menu bar (`LSUIElement`), The Bee Bar synchronizes spoken conversations and verbatim transcripts, executive summaries, journals, action items, and memory facts into clean local Markdown (`.md`) and raw JSON (`.json`) files. It also integrates directly with the Apple Foundation Models (AFM) to generate customized, high-impact executive summaries with a real-time streaming telemetry terminal.
 
 See [FAQ.md](FAQ.md) for answers to common questions about Gatekeeper, cloud polling, Voice Notes vs. Conversations, and deleted-item policies.
 
@@ -64,13 +64,13 @@ All official release builds and changelogs are available on the [GitHub Releases
 - Ensures macOS Finder, Spotlight, Obsidian, Logseq, and Notion view and sort all files in chronological order rather than clustering them at the time of synchronization.
 
 ### 2. Interactive Terminal Console HUD
-- When invoking Gemini AI summarization, The Bee Bar presents a developer terminal console displaying real-time streaming telemetry:
+- When invoking Apple FM summarization, The Bee Bar presents a developer terminal console displaying real-time streaming telemetry:
   - Target conversation ID, duration, and utterance turn count.
   - Transcript payload size and system prompt injection.
-  - Network request details (HTTP POST endpoint, TLS 1.3 handshake, byte transfer).
+  - Network request details (on-device Apple Foundation Models map-reduce pipeline, byte transfer).
   - Inference reception, token output verification, and clipboard copy confirmation.
 - **Dual Tab Switching**: Seamlessly toggle between the live **Terminal Log** and the formatted **Summary Preview** tab.
-- **Auto-Dismiss Controls**: Pause the 5-second countdown timer to review summaries without rushing, re-copy with one click, or dismiss when done.
+- **Auto-Dismiss Controls**: Pause the live streaming progress bar and Open File / Reveal in Finder actions to review summaries without rushing, re-copy with one click, or dismiss when done.
 
 ### 3. Comprehensive Executive Dossier Prompting
 - Default prompt structures transcripts into an in-depth intelligence dossier:
@@ -94,7 +94,7 @@ All official release builds and changelogs are available on the [GitHub Releases
 ### 6. One-Click Clipboard Actions & Hover Preview
 - **Copy Summary**: Extracts only the clean executive summary section without verbatim audio dialogue.
 - **Copy Transcript**: Copies the complete verbatim dialogue transcript directly to the clipboard.
-- **Copy Gemini Summary**: Summarizes the transcript with Google Gemini, streams terminal logs, and copies the full analytical brief to the clipboard.
+- **Copy Apple FM Summary**: Summarizes the transcript with Apple Foundation Models (AFM), streams terminal logs, and copies the full analytical brief to the clipboard.
 - **Hover Preview Panel**: Non-activating floating panel displays the full conversation summary on hover without requiring a click.
 
 ---
@@ -115,7 +115,7 @@ To launch:
 - If Gatekeeper requests authorization on your macOS version: in Finder, open `/Applications`, right-click (or Control-click) **The Bee Bar**, select **Open**, and click **Open** (or in **System Settings &rarr; Privacy & Security**, click **Open Anyway**).
 - Alternatively, run this terminal command to clear the quarantine flag:
   ```bash
-  xattr -cr "/Applications/The Bee Bar.app"
+  xattr -cr "/Applications/BeeBar.app"
   ```
 
 ### Step 2: Configure Bee Connection
@@ -151,10 +151,9 @@ The **Setup Wizard** walks through both options automatically on first launch (o
 4. Click **The Bee Bar** menu icon &rarr; **Preferences...** &rarr; select **Local Proxy (8787 — CLI / Advanced)**.
 5. Click **Verify Connection (GET /v1/me)** to confirm pairing, then click **Save Settings**.
 
-### Step 3: Configure Google Gemini AI (Optional)
-1. In Preferences, switch to the **Gemini AI** tab.
-2. Enter your Google Gemini API key (obtained from [Google AI Studio](https://aistudio.google.com)).
-3. Click **Fetch Models** to populate available model versions and select your preferred model (e.g. `gemini-2.5-flash`, `gemini-3.8-flash`, `gemini-2.5-pro`).
+### Step 3: Configure Apple Foundation Models (On-Device AI) (Optional)
+1. In Preferences, switch to the **Apple FM** tab.
+3. (Optional) Customize the **Pre-Prompt / System Instructions** to tailor the tone and section headers of your Executive Dossiers—long transcripts are automatically condensed via a speaker-aware multi-pass Map-Reduce pipeline with **0 bytes sent to the cloud**.
 4. (Optional) Customize the Pre-Prompt instructions to tailor the tone and section headers of your executive summaries.
 5. Click **Save Settings**.
 
@@ -169,7 +168,7 @@ All data is stored locally on your Mac (default path: `~/Documents/Bee Exports`)
   ├── conversations/
   │     ├── <id>.md         Formatted Markdown with summary and speaker dialogue
   │     ├── <id>.json       Full raw JSON payload from Bee API
-  │     └── <id>_gemini_brief.md  Cached Gemini AI executive summaries (timestamp-aligned)
+  │     └── <id>_afm_brief.md  Cached Apple FM executive summaries (timestamp-aligned)
   ├── transcripts/
   │     ├── <id>_transcript.txt  Plain-text verbatim audio transcript (timestamp-aligned)
   │     └── <id>_transcript.md  Markdown verbatim audio transcript (timestamp-aligned)
@@ -206,8 +205,8 @@ The source code for the native macOS application is located in `BeeBar/Sources/B
 | `BeeStore.swift` | Observable state store coordinating background sync timers and local data reloading. |
 | `BeeSyncEngine.swift` | HTTP client handling Bee REST API endpoints, chronological date alignment, and file serialization. |
 | `ConfigManager.swift` | Manages reading and atomic non-destructive writing of `~/.bee-desktop/config.json`. |
-| `GeminiService.swift` | Client for Google Gemini generateContent with real-time logging callbacks and token limits. |
-| `GeminiProgressModal.swift` | Floating HUD terminal console presenting live streaming telemetry and summary previews. |
+| `AFMService.swift` | Client for Apple Foundation Models (AFM) generateContent with real-time logging callbacks and token limits. |
+| `SummaryProgressModal.swift` | Floating HUD terminal console presenting live streaming telemetry and summary previews. |
 | `SettingsView.swift` | SwiftUI preferences panel with tabbed navigation, proxy guide, Keychain helper, and pre-prompt editor. |
 | `SummaryPreviewPanel.swift` | Non-activating floating panel displaying conversation summaries upon hover. |
 
@@ -229,7 +228,7 @@ swift build -c release
 ./package-app.sh
 
 # Install into /Applications
-cp -R BeeBar.app "/Applications/The Bee Bar.app"
+cp -R BeeBar.app "/Applications/BeeBar.app"
 ```
 
 ---

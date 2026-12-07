@@ -1,9 +1,9 @@
 //
-//  GeminiProgressModal.swift
+//  SummaryProgressModal.swift
 //  BeeBar
 //
 //  Interactive floating HUD terminal console that displays real-time descriptive logging
-//  of payloads and network communication while summarizing a conversation with Google Gemini.
+//  of payloads and network communication while summarizing a conversation with Apple Foundation Models.
 //  Provides both a live Terminal Log view and a formatted Summary Preview tab,
 //  copies the full response to the system clipboard upon completion, and manages a 5-second
 //  auto-dismiss countdown bar with pause and re-copy capabilities.
@@ -11,16 +11,15 @@
 
 import AppKit
 
-/// Interactive floating modal controller for Gemini AI summarization with terminal streaming.
+/// Interactive floating modal controller for Apple FM AI summarization with terminal streaming.
 @MainActor
-public final class GeminiProgressModal: NSObject {
-    public static let shared = GeminiProgressModal()
+public final class SummaryProgressModal: NSObject {
+    public static let shared = SummaryProgressModal()
 
     // MARK: - Layout & Timing Constants
 
     private let panelWidth: CGFloat = 560
     private let panelHeight: CGFloat = 450
-    private let totalCountdownSeconds: Double = 5.0
     private let timerTickInterval: Double = 0.05
 
     // MARK: - UI Elements
@@ -39,17 +38,16 @@ public final class GeminiProgressModal: NSObject {
 
     private var statusLabel: NSTextField!
     private var progressBar: NSProgressIndicator!
-    private var pauseTimerButton: NSButton!
+    private var openFileButton: NSButton!
+    private var revealInFinderButton: NSButton!
     private var copyAgainButton: NSButton!
+    private var lastSavedFilePath: String = ""
     private var actionButton: NSButton!
 
     // MARK: - State
 
-    private var dismissTimer: Timer?
     private var currentTask: Task<Void, Never>?
     private var activeSessionID = UUID()
-    private var elapsedSeconds: Double = 0.0
-    private var isTimerPaused: Bool = false
     private var lastGeneratedSummary: String = ""
 
     // MARK: - Initialization
@@ -67,7 +65,7 @@ public final class GeminiProgressModal: NSObject {
             defer: false
         )
         panel.level = .floating
-        panel.title = "Gemini AI Summary Console"
+        panel.title = "Apple FM Summary Console"
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -84,7 +82,7 @@ public final class GeminiProgressModal: NSObject {
         visualEffect.layer?.borderWidth = 1.0
 
         // 1. Header Title
-        titleLabel = NSTextField(labelWithString: "Gemini AI Summary Console")
+        titleLabel = NSTextField(labelWithString: "Apple FM Summary Console")
         titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .bold)
         titleLabel.textColor = .labelColor
         titleLabel.frame = NSRect(x: 20, y: panelHeight - 38, width: 280, height: 22)
@@ -154,24 +152,31 @@ public final class GeminiProgressModal: NSObject {
         progressBar.isIndeterminate = false
         progressBar.style = .bar
         progressBar.minValue = 0.0
-        progressBar.maxValue = totalCountdownSeconds
+        progressBar.maxValue = 1.0
         progressBar.doubleValue = 0.0
         progressBar.controlSize = .mini
         progressBar.isHidden = true
         visualEffect.addSubview(progressBar)
 
         // 8. Bottom Action Buttons
-        pauseTimerButton = NSButton(title: "Pause Auto-Close", target: self, action: #selector(handlePauseTimer))
-        pauseTimerButton.bezelStyle = .rounded
-        pauseTimerButton.controlSize = .small
-        pauseTimerButton.frame = NSRect(x: 20, y: 10, width: 130, height: 24)
-        pauseTimerButton.isHidden = true
-        visualEffect.addSubview(pauseTimerButton)
+        openFileButton = NSButton(title: "Open File", target: self, action: #selector(handleOpenFile))
+        openFileButton.bezelStyle = .rounded
+        openFileButton.controlSize = .small
+        openFileButton.frame = NSRect(x: 20, y: 10, width: 88, height: 24)
+        openFileButton.isHidden = true
+        visualEffect.addSubview(openFileButton)
+
+        revealInFinderButton = NSButton(title: "Reveal in Finder", target: self, action: #selector(handleRevealInFinder))
+        revealInFinderButton.bezelStyle = .rounded
+        revealInFinderButton.controlSize = .small
+        revealInFinderButton.frame = NSRect(x: 114, y: 10, width: 120, height: 24)
+        revealInFinderButton.isHidden = true
+        visualEffect.addSubview(revealInFinderButton)
 
         copyAgainButton = NSButton(title: "Copy Again", target: self, action: #selector(handleCopyAgain))
         copyAgainButton.bezelStyle = .rounded
         copyAgainButton.controlSize = .small
-        copyAgainButton.frame = NSRect(x: 156, y: 10, width: 95, height: 24)
+        copyAgainButton.frame = NSRect(x: 240, y: 10, width: 92, height: 24)
         copyAgainButton.isHidden = true
         visualEffect.addSubview(copyAgainButton)
 
@@ -187,43 +192,41 @@ public final class GeminiProgressModal: NSObject {
 
     // MARK: - Summarization Workflow
 
-    /// Presents the modal, logs detailed telemetry in real time, calls `GeminiService`,
+    /// Presents the modal, logs detailed telemetry in real time, calls `AFMService`,
     /// copies the full result to the clipboard, and begins the auto-dismiss countdown.
     public func startSummarization(
         conv: BeeConversationItem,
         sourceText: String,
-        apiKey: String,
-        model: String,
         storageDir: String,
         prePrompt: String? = nil
     ) {
-        dismissTimer?.invalidate()
-        dismissTimer = nil
         currentTask?.cancel()
-        elapsedSeconds = 0.0
-        isTimerPaused = false
         lastGeneratedSummary = ""
         let sessionID = UUID()
         self.activeSessionID = sessionID
-        BeeStore.shared.isGeneratingGeminiSummary = true
+        BeeStore.shared.isGeneratingSummary = true
 
-        titleLabel.stringValue = "Gemini AI Summary Console"
-        subtitleLabel.stringValue = "\(conv.title) • \(model)"
+        titleLabel.stringValue = "Apple FM Summary Console"
+        subtitleLabel.stringValue = "\(conv.title) • On-Device Apple Foundation Models"
 
         modeSegmentedControl.selectedSegment = 0
         terminalScrollView.isHidden = false
         previewScrollView.isHidden = true
         terminalTextView.string = ""
-        previewTextView.string = ""
+        previewTextView.string = "Generating on-device summary with Apple Foundation Models...\nCondensed notes will appear here live as each chunk finishes."
 
-        statusLabel.stringValue = "Sending request to Google Gemini API..."
+        statusLabel.stringValue = "Running on-device Apple Foundation Models..."
         statusLabel.textColor = .secondaryLabelColor
 
-        progressBar.isHidden = true
+        progressBar.isHidden = false
+        progressBar.minValue = 0.0
+        progressBar.maxValue = 1.0
         progressBar.doubleValue = 0.0
 
-        pauseTimerButton.isHidden = true
+        openFileButton.isHidden = true
+        revealInFinderButton.isHidden = true
         copyAgainButton.isHidden = true
+        lastSavedFilePath = ""
         actionButton.title = "Cancel"
         actionButton.keyEquivalent = "\u{1b}" // Escape
 
@@ -234,25 +237,39 @@ public final class GeminiProgressModal: NSObject {
         // Initial Terminal Log Entries
         appendTerminalLog("[INIT] Session started for: \"\(conv.title)\"")
         appendTerminalLog("[TARGET] Conversation ID: \(conv.id) | Recorded: \(conv.relativeDateString)")
-        appendTerminalLog("[ENGINE] Model selected: \(model)")
+        appendTerminalLog("[ENGINE] Apple Foundation Models (On-Device)")
+
+        let effectivePrompt = (prePrompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? prePrompt!
+            : BeeConfig.defaultSummaryPrompt
 
         currentTask = Task { [weak self] in
             defer {
                 Task { @MainActor in
                     if self?.activeSessionID == sessionID {
-                        BeeStore.shared.isGeneratingGeminiSummary = false
+                        BeeStore.shared.isGeneratingSummary = false
                     }
                 }
             }
             do {
-                let responseText = try await GeminiService.shared.summarize(
-                    text: sourceText,
-                    apiKey: apiKey,
-                    model: model,
-                    prePrompt: prePrompt,
+                let responseText = try await AFMService.shared.summarize(
+                    transcript: sourceText,
+                    title: conv.title,
+                    prePrompt: effectivePrompt,
                     onLog: { [weak self] message in
                         Task { @MainActor [weak self] in
                             self?.appendTerminalLog(message)
+                        }
+                    },
+                    onPreviewUpdate: { [weak self] preview in
+                        Task { @MainActor [weak self] in
+                            self?.previewTextView.string = preview
+                        }
+                    },
+                    onProgress: { [weak self] value, statusText in
+                        Task { @MainActor [weak self] in
+                            self?.progressBar.doubleValue = value
+                            self?.statusLabel.stringValue = statusText
                         }
                     }
                 )
@@ -264,23 +281,33 @@ public final class GeminiProgressModal: NSObject {
 
                     self.lastGeneratedSummary = responseText
 
-                    // 1. Copy entire Gemini response payload to clipboard
+                    // 1. Copy entire response payload to clipboard
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(responseText, forType: .string)
 
-                    // 2. Save full response to exports folder as Markdown backup with historical timestamp
-                    let outPath = conv.geminiBriefPath(storageDir: storageDir)
-                    try? responseText.write(toFile: outPath, atomically: true, encoding: .utf8)
-                    if let fileDate = conv.createdDate {
-                        try? FileManager.default.setAttributes([
-                            .creationDate: fileDate,
-                            .modificationDate: fileDate
-                        ], ofItemAtPath: outPath)
+                    var savedSuccessfully = false
+                    let outPath = conv.afmBriefPath(storageDir: storageDir)
+                    let convDir = (outPath as NSString).deletingLastPathComponent
+                    do {
+                        try FileManager.default.createDirectory(atPath: convDir, withIntermediateDirectories: true)
+                        try responseText.write(toFile: outPath, atomically: true, encoding: .utf8)
+                        if let fileDate = conv.createdDate {
+                            try? FileManager.default.setAttributes([
+                                .creationDate: fileDate,
+                                .modificationDate: fileDate
+                            ], ofItemAtPath: outPath)
+                        }
+                        self.lastSavedFilePath = outPath
+                        savedSuccessfully = true
+                        BeeStore.shared.markAFMBriefSaved(conversationID: conv.id)
+                        self.appendTerminalLog("[STORAGE] Saved Markdown dossier to: \(outPath)")
+                    } catch {
+                        self.appendTerminalLog("[ERROR] Failed to save brief to \(outPath): \(error.localizedDescription)")
+                        self.statusLabel.stringValue = "Saved to clipboard, but file write failed: \(error.localizedDescription)"
                     }
 
                     self.appendTerminalLog("[CLIPBOARD] Copied full response (\(responseText.count) chars) to macOS clipboard.")
-                    self.appendTerminalLog("[STORAGE] Saved Markdown dossier to: \(outPath)")
-                    self.appendTerminalLog("[COMPLETE] All operations finished. Auto-dismissing in 5s...")
+                    self.appendTerminalLog("[COMPLETE] Summary ready.")
 
                     // 3. Update preview view and switch to Summary Preview tab
                     self.previewTextView.string = responseText
@@ -289,27 +316,17 @@ public final class GeminiProgressModal: NSObject {
                     self.previewScrollView.isHidden = false
 
                     // 4. Update status labels and action controls
-                    self.statusLabel.stringValue = "Returned summary copied to clipboard! (\(responseText.count) characters)"
-                    self.statusLabel.textColor = NSColor(red: 0.1, green: 0.75, blue: 0.35, alpha: 1.0)
+                    if savedSuccessfully {
+                        self.statusLabel.stringValue = "Summary saved & copied to clipboard! (\(responseText.count) characters)"
+                        self.statusLabel.textColor = NSColor(red: 0.1, green: 0.75, blue: 0.35, alpha: 1.0)
+                    }
 
-                    self.pauseTimerButton.isHidden = false
-                    self.pauseTimerButton.title = "Pause Auto-Close"
+                    self.openFileButton.isHidden = self.lastSavedFilePath.isEmpty
+                    self.revealInFinderButton.isHidden = self.lastSavedFilePath.isEmpty
                     self.copyAgainButton.isHidden = false
                     self.actionButton.title = "Done"
                     self.actionButton.keyEquivalent = "\r" // Return
-
-                    // 5. Start 0–5s progress bar countdown
-                    self.progressBar.isHidden = false
-                    self.progressBar.doubleValue = 0.0
-                    self.elapsedSeconds = 0.0
-
-                    self.dismissTimer = Timer.scheduledTimer(
-                        timeInterval: self.timerTickInterval,
-                        target: self,
-                        selector: #selector(self.handleTimerTick(_:)),
-                        userInfo: nil,
-                        repeats: true
-                    )
+                    self.progressBar.doubleValue = 1.0
                 }
             } catch {
                 if Task.isCancelled { return }
@@ -365,54 +382,29 @@ public final class GeminiProgressModal: NSObject {
         }
     }
 
-    @objc private func handlePauseTimer() {
-        if isTimerPaused {
-            // Resume timer
-            isTimerPaused = false
-            pauseTimerButton.title = "Pause Auto-Close"
-            progressBar.isHidden = false
-            dismissTimer = Timer.scheduledTimer(
-                timeInterval: timerTickInterval,
-                target: self,
-                selector: #selector(handleTimerTick(_:)),
-                userInfo: nil,
-                repeats: true
-            )
-        } else {
-            // Pause timer
-            isTimerPaused = true
-            dismissTimer?.invalidate()
-            dismissTimer = nil
-            progressBar.isHidden = true
-            pauseTimerButton.title = "Resume Auto-Close"
-            statusLabel.stringValue = "Auto-dismiss paused. Take your time to review or copy."
-            statusLabel.textColor = .secondaryLabelColor
-        }
+    @objc private func handleOpenFile() {
+        guard !lastSavedFilePath.isEmpty else { return }
+        BeeStore.shared.openFile(atPath: lastSavedFilePath)
+    }
+
+    @objc private func handleRevealInFinder() {
+        guard !lastSavedFilePath.isEmpty else { return }
+        BeeStore.shared.revealInFinder(atPath: lastSavedFilePath)
     }
 
     @objc private func handleCopyAgain() {
         guard !lastGeneratedSummary.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lastGeneratedSummary, forType: .string)
-        statusLabel.stringValue = "Re-copied summary to clipboard!"
-        statusLabel.textColor = NSColor(red: 0.1, green: 0.75, blue: 0.35, alpha: 1.0)
-    }
-
-    @objc private func handleTimerTick(_ timer: Timer) {
-        elapsedSeconds += timerTickInterval
-        progressBar.doubleValue = min(elapsedSeconds, totalCountdownSeconds)
-        if elapsedSeconds >= totalCountdownSeconds {
-            timer.invalidate()
-            dismissTimer = nil
-            panel.orderOut(nil)
-        }
+        statusLabel.stringValue = "Copied again to clipboard!"
     }
 
     @objc private func handleActionButtonClick() {
-        dismissTimer?.invalidate()
-        dismissTimer = nil
-        currentTask?.cancel()
-        BeeStore.shared.isGeneratingGeminiSummary = false
+        if currentTask != nil {
+            currentTask?.cancel()
+            currentTask = nil
+            BeeStore.shared.isGeneratingSummary = false
+        }
         panel.orderOut(nil)
     }
 }

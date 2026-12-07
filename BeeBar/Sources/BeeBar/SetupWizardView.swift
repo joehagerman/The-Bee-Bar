@@ -4,7 +4,7 @@
 //
 //  Guided 5-step onboarding & reconfiguration wizard helping users connect The Bee Bar
 //  to Bee's Public Cloud API (no terminal required) or Local Proxy, choose export &
-//  deletion settings, optionally add Google Gemini, and run their first sync.
+//  deletion settings, check Apple FM readiness, and run their first sync.
 //
 
 import SwiftUI
@@ -15,7 +15,7 @@ private enum WizardStep: Int, CaseIterable {
     case connectionMode = 1
     case authenticate = 2
     case storageAndSync = 3
-    case geminiAndFinish = 4
+    case afmAndFinish = 4
 
     var title: String {
         switch self {
@@ -23,7 +23,7 @@ private enum WizardStep: Int, CaseIterable {
         case .connectionMode: return "Mode"
         case .authenticate: return "Connect"
         case .storageAndSync: return "Exports"
-        case .geminiAndFinish: return "Finish"
+        case .afmAndFinish: return "Finish"
         }
     }
 }
@@ -61,9 +61,8 @@ struct SetupWizardView: View {
     @State private var entitySyncOptions: BeeEntitySyncOptions
     @State private var deletedItemsPolicy: DeletedItemsPolicy
 
-    // Gemini & Final Sync
-    @State private var geminiApiKey: String
-    @State private var isShowingGeminiKey: Bool = false
+    // On-Device AI & Final Sync
+    @State private var afmStatus: AFMAvailabilityStatus = .unsupportedOS
     @State private var isFinishingSync: Bool = false
     @State private var isSavingOnly: Bool = false
     @State private var syncCompletedSuccess: Bool = false
@@ -92,7 +91,6 @@ struct SetupWizardView: View {
         _syncInterval = State(initialValue: cfg.syncIntervalMinutes)
         _entitySyncOptions = State(initialValue: cfg.entitySyncOptions)
         _deletedItemsPolicy = State(initialValue: cfg.deletedItemsPolicy)
-        _geminiApiKey = State(initialValue: cfg.geminiApiKey)
     }
 
     private var resolvedEndpoint: String {
@@ -129,8 +127,8 @@ struct SetupWizardView: View {
                         authenticateStep
                     case .storageAndSync:
                         storageAndSyncStep
-                    case .geminiAndFinish:
-                        geminiAndFinishStep
+                    case .afmAndFinish:
+                        afmAndFinishStep
                     }
                 }
                 .padding(24)
@@ -235,7 +233,7 @@ struct SetupWizardView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Label("Hover any menu item to preview its full summary without clicking.", systemImage: "cursorarrow.motionlines")
-                Label("Click any conversation to copy its summary, or use the submenu for transcripts & Gemini briefs.", systemImage: "doc.on.clipboard")
+                Label("Click any conversation to copy its summary, or use the submenu for transcripts & on-device Apple FM briefs.", systemImage: "doc.on.clipboard")
                 Label("Hold ⌘ and drag the Bee icon in your menu bar to reposition it.", systemImage: "command")
             }
             .font(.caption)
@@ -597,50 +595,33 @@ struct SetupWizardView: View {
         }
     }
 
-    // MARK: - Step 5: Optional Gemini & Finish
+    // MARK: - Step 5: Apple FM & Finish
 
-    private var geminiAndFinishStep: some View {
+    private var afmAndFinishStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Optional: Add Google Gemini Summaries")
+            Text("On-Device Apple Foundation Models")
                 .font(.title3)
                 .fontWeight(.bold)
 
-            Text("Want executive intelligence dossiers generated on demand from any transcript? Paste a free or paid Google AI Studio API key below—or leave it blank and configure it anytime in Preferences.")
+            Text("The Bee Bar uses Apple's on-device Foundation Models to generate private executive summaries from your transcripts—100% locally with zero cloud API keys.")
                 .font(.caption)
                 .foregroundColor(.secondary)
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Google Gemini API Key (Optional)")
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                    if !geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("(Configured)")
-                            .font(.caption2)
-                            .foregroundColor(.green)
-                    }
-                    Spacer()
-                    Button("Paste") {
-                        if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
-                            geminiApiKey = clip
-                        }
-                    }
-                    .buttonStyle(.borderless)
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(afmStatus.isReady ? Color.green : Color.orange)
+                    .frame(width: 9, height: 9)
+                Text("Apple FM Status: \(afmStatus.displayTitle)")
                     .font(.caption)
-
-                    Button(isShowingGeminiKey ? "Hide" : "Show") {
-                        isShowingGeminiKey.toggle()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .foregroundColor(Color.amber)
-                }
-                if isShowingGeminiKey {
-                    TextField("Leave blank to skip (AIzaSy...)", text: $geminiApiKey)
-                        .textFieldStyle(.roundedBorder)
-                } else {
-                    SecureField("Leave blank to skip (AIzaSy...)", text: $geminiApiKey)
-                        .textFieldStyle(.roundedBorder)
+                    .fontWeight(.semibold)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+            .cornerRadius(8)
+            .onAppear {
+                Task {
+                    afmStatus = await AFMService.shared.checkAvailability()
                 }
             }
 
@@ -744,7 +725,7 @@ struct SetupWizardView: View {
 
             Spacer()
 
-            if step != .geminiAndFinish {
+            if step != .afmAndFinish {
                 Button("Next") {
                     if let next = WizardStep(rawValue: step.rawValue + 1) {
                         step = next
@@ -841,7 +822,6 @@ struct SetupWizardView: View {
         updated.syncIntervalMinutes = syncInterval
         updated.entitySyncOptions = entitySyncOptions
         updated.deletedItemsPolicy = deletedItemsPolicy
-        updated.geminiApiKey = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.hasCompletedOnboarding = true
         return updated
     }
