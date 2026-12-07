@@ -44,6 +44,7 @@ struct SettingsView: View {
     @State private var storageDir: String = ""
     @State private var syncInterval: Int = 5
     @State private var maxItemsToShow: Int = 15
+    @State private var menuBarDisplayMode: MenuBarDisplayMode = .beeDefault
     @State private var entitySyncOptions: BeeEntitySyncOptions = BeeEntitySyncOptions()
     @State private var deletedItemsPolicy: DeletedItemsPolicy = .keepLocally
     @State private var menuBarIconStyle: BeeMenuBarIconStyle = .emoji
@@ -491,6 +492,17 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
 
                 Text("Sets how many recent Bee conversation recordings appear in the macOS menu bar dropdown.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+
+                Picker("Conversation Row Display:", selection: $menuBarDisplayMode) {
+                    ForEach(MenuBarDisplayMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Text("Choose whether menu rows show the Bee title, an on-device AFM brief excerpt, date & time only, or cached AFM keywords.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
@@ -985,6 +997,7 @@ struct SettingsView: View {
         self.storageDir = store.config.storageDir
         self.syncInterval = store.config.syncIntervalMinutes
         self.maxItemsToShow = store.config.maxItemsToShow
+        self.menuBarDisplayMode = store.config.menuBarDisplayMode
         self.entitySyncOptions = store.config.entitySyncOptions
         self.deletedItemsPolicy = store.config.deletedItemsPolicy
         self.menuBarIconStyle = store.config.menuBarIconStyle
@@ -1068,6 +1081,7 @@ struct SettingsView: View {
             : (trimmedDir as NSString).expandingTildeInPath
         updated.syncIntervalMinutes = syncInterval
         updated.maxItemsToShow = maxItemsToShow
+        updated.menuBarDisplayMode = menuBarDisplayMode
         updated.entitySyncOptions = entitySyncOptions
         updated.deletedItemsPolicy = deletedItemsPolicy
         updated.menuBarIconStyle = menuBarIconStyle

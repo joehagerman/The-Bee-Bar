@@ -301,6 +301,13 @@ public final class SummaryProgressModal: NSObject {
                         savedSuccessfully = true
                         BeeStore.shared.markAFMBriefSaved(conversationID: conv.id)
                         self.appendTerminalLog("[STORAGE] Saved Markdown dossier to: \(outPath)")
+                        Task.detached(priority: .utility) {
+                            if let kw = try? await AFMService.shared.extractKeywords(from: responseText), !kw.isEmpty {
+                                await MainActor.run {
+                                    BeeStore.shared.setAFMKeywords(kw, for: conv.id)
+                                }
+                            }
+                        }
                     } catch {
                         self.appendTerminalLog("[ERROR] Failed to save brief to \(outPath): \(error.localizedDescription)")
                         self.statusLabel.stringValue = "Saved to clipboard, but file write failed: \(error.localizedDescription)"

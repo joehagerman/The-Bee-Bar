@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.dmg">
-    <img src="https://img.shields.io/badge/Download-The_Bee_Bar_v1.3.1_(DMG)-blue?style=for-the-badge&logo=apple" alt="Download DMG">
+    <img src="https://img.shields.io/badge/Download-The_Bee_Bar_v1.3.2_(DMG)-blue?style=for-the-badge&logo=apple" alt="Download DMG">
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/joehagerman/The-Bee-Bar/releases/latest/download/The-Bee-Bar-macOS.zip">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.3.1-blue?style=flat-square" alt="Version 1.3.1">
+  <img src="https://img.shields.io/badge/Version-1.3.2-blue?style=flat-square" alt="Version 1.3.2">
   <img src="https://img.shields.io/badge/Platform-macOS_13.0+-lightgrey?style=flat-square" alt="Platform: macOS 13.0+">
   <img src="https://img.shields.io/badge/Architecture-Universal_(Apple_Silicon_%26_Intel)-lightgrey?style=flat-square" alt="Architecture: Universal">
   <img src="https://img.shields.io/badge/Language-Swift_6-orange?style=flat-square" alt="Language: Swift 6">
@@ -58,6 +58,13 @@ All official release builds and changelogs are available on the [GitHub Releases
 ---
 
 ## Key Capabilities
+
+### 0. Menu Bar Display Modes (New in v1.3.2)
+- Choose how each conversation row is displayed in the menu bar dropdown from **Preferences → Sync & Menu** or **Connection & Sync Settings → Menu Item Display**:
+  - **Bee Transcript / Default:** Standard Bee conversation title or transcript snippet.
+  - **AFM Summary:** First-line excerpt from the cached on-device `_afm_brief.md` summary (falls back to the default Bee title if not yet generated).
+  - **Date & Time Only:** Clean localized timestamp-only display for maximum menu bar privacy.
+  - **AFM Keywords:** Concise on-device keywords extracted via Apple Foundation Models, cached in `metadata.json` for instant menu rendering, and automatically backfilled from existing `_afm_brief.md` briefs.
 
 ### 1. Chronological Filesystem Alignment
 - Automatically updates both the macOS file creation date (`NSFileCreationDate`) and modification date (`NSFileModificationDate`) on every downloaded Markdown document, verbatim transcript, and JSON payload to match the exact historical date and time the conversation occurred.

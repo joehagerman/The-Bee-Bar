@@ -60,6 +60,7 @@ Break down each major topic discussed in descriptive detail:
     public var menuBarIconShape: BeeMenuBarIconShape
     public var autoSummarizeWithAFM: Bool
     public var pauseAutoSummarizeOnBattery: Bool
+    public var menuBarDisplayMode: MenuBarDisplayMode
 
     /// Default exports directory (`~/Documents/Bee Exports`).
     public static var defaultStorageDirectory: String {
@@ -82,7 +83,8 @@ Break down each major topic discussed in descriptive detail:
         menuBarIconStyle: BeeMenuBarIconStyle = .emoji,
         menuBarIconShape: BeeMenuBarIconShape = .emoji,
         autoSummarizeWithAFM: Bool = false,
-        pauseAutoSummarizeOnBattery: Bool = true
+        pauseAutoSummarizeOnBattery: Bool = true,
+        menuBarDisplayMode: MenuBarDisplayMode = .beeDefault
     ) {
         self.endpoint = endpoint.isEmpty ? BeeConfig.publicCloudEndpoint : endpoint
         self.token = token
@@ -99,6 +101,7 @@ Break down each major topic discussed in descriptive detail:
         self.menuBarIconShape = menuBarIconShape
         self.autoSummarizeWithAFM = autoSummarizeWithAFM
         self.pauseAutoSummarizeOnBattery = pauseAutoSummarizeOnBattery
+        self.menuBarDisplayMode = menuBarDisplayMode
     }
 }
 
@@ -142,6 +145,7 @@ public final class ConfigManager: Sendable {
                 var menuBarIconShape: BeeMenuBarIconShape?
                 var autoSummarizeWithAFM: Bool?
                 var pauseAutoSummarizeOnBattery: Bool?
+                var menuBarDisplayMode: MenuBarDisplayMode?
             }
 
             let decoded = try JSONDecoder().decode(PartialConfig.self, from: data)
@@ -167,7 +171,8 @@ public final class ConfigManager: Sendable {
                 menuBarIconStyle: decoded.menuBarIconStyle ?? .emoji,
                 menuBarIconShape: decoded.menuBarIconShape ?? .emoji,
                 autoSummarizeWithAFM: decoded.autoSummarizeWithAFM ?? false,
-                pauseAutoSummarizeOnBattery: decoded.pauseAutoSummarizeOnBattery ?? true
+                pauseAutoSummarizeOnBattery: decoded.pauseAutoSummarizeOnBattery ?? true,
+                menuBarDisplayMode: decoded.menuBarDisplayMode ?? .beeDefault
             )
         } catch {
             return BeeConfig()
@@ -196,6 +201,7 @@ public final class ConfigManager: Sendable {
             existingDict["menuBarIconShape"] = config.menuBarIconShape.rawValue
             existingDict["autoSummarizeWithAFM"] = config.autoSummarizeWithAFM
             existingDict["pauseAutoSummarizeOnBattery"] = config.pauseAutoSummarizeOnBattery
+            existingDict["menuBarDisplayMode"] = config.menuBarDisplayMode.rawValue
             if let syncOptsData = try? JSONEncoder().encode(config.entitySyncOptions),
                let syncOptsDict = try? JSONSerialization.jsonObject(with: syncOptsData) as? [String: Any] {
                 existingDict["entitySyncOptions"] = syncOptsDict

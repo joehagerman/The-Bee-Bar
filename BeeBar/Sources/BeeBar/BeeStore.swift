@@ -66,6 +66,7 @@ public final class BeeStore: ObservableObject {
     private let syncEngine: BeeSyncEngine
     private var syncTimer: Timer?
     private var batchSummaryTask: Task<Void, Never>?
+    private var keywordBackfillTask: Task<Void, Never>?
     private var activeBatchSessionID = UUID()
     private var wasBatchPreemptedByManual = false
     private var powerObserver: NSObjectProtocol?
@@ -121,6 +122,9 @@ public final class BeeStore: ObservableObject {
         ConfigManager.shared.save(normalized)
         setupTimer()
         loadLocalData()
+        if normalized.menuBarDisplayMode == .afmKeywords {
+            backfillMissingAFMKeywords()
+        }
         await syncEngine.updateConfig(normalized)
         if verifyConnection {
             await checkConnection()
@@ -144,6 +148,15 @@ public final class BeeStore: ObservableObject {
     public func setMenuBarIconShape(_ shape: BeeMenuBarIconShape) {
         self.config.menuBarIconShape = shape
         ConfigManager.shared.save(self.config)
+    }
+
+    /// Lightweight synchronous update for menu bar conversation row display mode.
+    public func setMenuBarDisplayMode(_ mode: MenuBarDisplayMode) {
+        self.config.menuBarDisplayMode = mode
+        ConfigManager.shared.save(self.config)
+        if mode == .afmKeywords {
+            backfillMissingAFMKeywords()
+        }
     }
 
     /// Reads `<storageDir>/metadata.json` and updates the in-memory `conversations` array.
@@ -365,6 +378,73 @@ public final class BeeStore: ObservableObject {
         afmBriefConversationIDs.insert(conversationID)
     }
 
+    /// Persists extracted AFM keywords for a conversation into `metadata.json` and updates in-memory state.
+    public func setAFMKeywords(_ keywords: String, for conversationID: String) {
+        let trimmed = keywords.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        if let idx = conversations.firstIndex(where: { $0.id == conversationID }) {
+            let old = conversations[idx]
+            conversations[idx] = BeeConversationItem(
+                id: old.id,
+                title: old.title,
+                created_at: old.created_at,
+                duration_ms: old.duration_ms,
+                summarySnippet: old.summarySnippet,
+                utteranceCount: old.utteranceCount,
+                tags: old.tags,
+                keywords: old.keywords,
+                afmKeywords: trimmed,
+                location: old.location
+            )
+        }
+
+        let metaPath = (config.storageDir as NSString).appendingPathComponent("metadata.json")
+        let metaURL = URL(fileURLWithPath: metaPath)
+        guard let data = try? Data(contentsOf: metaURL),
+              var metaDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var convs = metaDict["conversations"] as? [[String: Any]] else {
+            return
+        }
+        for i in convs.indices {
+            if (convs[i]["id"] as? String) == conversationID {
+                convs[i]["afmKeywords"] = trimmed
+                break
+            }
+        }
+        metaDict["conversations"] = convs
+        if let outData = try? JSONSerialization.data(withJSONObject: metaDict, options: [.prettyPrinted]) {
+            try? outData.write(to: metaURL, options: [.atomic])
+        }
+    }
+
+    /// Backfills AFM keywords from existing `_afm_brief.md` files for conversations that lack `afmKeywords`.
+    public func backfillMissingAFMKeywords() {
+        guard keywordBackfillTask == nil else { return }
+        guard AFMService.shared.checkAvailability().isReady else { return }
+        let storageDir = config.storageDir
+        let candidates = conversations.filter { conv in
+            afmBriefConversationIDs.contains(conv.id) && (conv.afmKeywords?.isEmpty != false)
+        }
+        guard !candidates.isEmpty else { return }
+
+        keywordBackfillTask = Task.detached(priority: .utility) { [weak self] in
+            for conv in candidates {
+                let briefPath = conv.afmBriefPath(storageDir: storageDir)
+                guard let briefText = try? String(contentsOfFile: briefPath, encoding: .utf8),
+                      !briefText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                if let kw = try? await AFMService.shared.extractKeywords(from: briefText), !kw.isEmpty {
+                    await MainActor.run {
+                        self?.setAFMKeywords(kw, for: conv.id)
+                    }
+                }
+            }
+            await MainActor.run {
+                self?.keywordBackfillTask = nil
+            }
+        }
+    }
+
     public func setAutoSummarizeSettings(enabled: Bool, pauseOnBattery: Bool) {
         self.config.autoSummarizeWithAFM = enabled
         self.config.pauseAutoSummarizeOnBattery = pauseOnBattery
@@ -420,6 +500,10 @@ public final class BeeStore: ObservableObject {
         guard availability.isReady else {
             recordActivity(.warning, title: "Auto-Summarize skipped", detail: availability.displayTitle)
             return
+        }
+
+        if config.menuBarDisplayMode == .afmKeywords {
+            backfillMissingAFMKeywords()
         }
 
         let pending = conversations
@@ -491,11 +575,16 @@ public final class BeeStore: ObservableObject {
                         }
                     }.value
 
+                    let kw = (try? await AFMService.shared.extractKeywords(from: brief)) ?? ""
+
                     succeededCount += 1
                     let currentSucceeded = succeededCount
                     await MainActor.run {
                         if self.activeBatchSessionID == sessionID {
                             self.markAFMBriefSaved(conversationID: conv.id)
+                            if !kw.isEmpty {
+                                self.setAFMKeywords(kw, for: conv.id)
+                            }
                             self.batchSummaryCompletedCount = currentSucceeded
                         }
                     }
@@ -548,7 +637,7 @@ public final class BeeStore: ObservableObject {
     }
 
     public func buildRedactedDiagnosticsText() -> String {
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.2"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         let mode = BeeConfig.isLocalProxyEndpoint(config.endpoint) ? "Local Proxy" : "Public Cloud API"
         let tokenStatus = config.token.isEmpty ? "Not set" : "Configured (redacted)"

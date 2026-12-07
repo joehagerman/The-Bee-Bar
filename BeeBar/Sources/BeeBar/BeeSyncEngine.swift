@@ -433,13 +433,31 @@ public actor BeeSyncEngine {
         }
 
         var metaDict: [String: Any] = [:]
+        var existingKeywordsById: [String: String] = [:]
         if let existingData = try? Data(contentsOf: metaURL),
            let existing = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] {
             metaDict = existing
+            if let existingConvs = existing["conversations"] as? [[String: Any]] {
+                for conv in existingConvs {
+                    if let cid = conv["id"] as? String,
+                       let kw = conv["afmKeywords"] as? String,
+                       !kw.isEmpty {
+                        existingKeywordsById[cid] = kw
+                    }
+                }
+            }
+        }
+
+        let mergedItems: [[String: Any]] = items.map { item in
+            var copy = item
+            if let cid = copy["id"] as? String, let kw = existingKeywordsById[cid] {
+                copy["afmKeywords"] = kw
+            }
+            return copy
         }
 
         metaDict["lastSyncedAt"] = Date().timeIntervalSince1970 * 1000
-        metaDict["conversations"] = items
+        metaDict["conversations"] = mergedItems
 
         if let outData = try? JSONSerialization.data(withJSONObject: metaDict, options: [.prettyPrinted]) {
             try? outData.write(to: metaURL, options: [.atomic])

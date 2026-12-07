@@ -13,6 +13,9 @@ This roadmap outlines what has shipped in **The Bee Bar** and where the native m
 - **Customizable Menu Bar Icons & Notarization:** Emoji Bee (`🐝`) and Classic Bee shapes, 4 color modes, `⌥`-click cycling, Rainbow Hive easter egg, and Apple Developer ID signing + notarization.
 
 ### `v1.3.1` (Shipped — Orbit 1: On-Device Apple Foundation Models)
+
+### `v1.3.2` (Shipped — Menu Bar Display Modes & On-Device Keywords)
+- **Menu Bar Display Modes:** Choose between **Bee Transcript / Default**, **AFM Summary** (first line of `_afm_brief.md`), **Date & Time Only** (privacy mode), or **AFM Keywords** (concise on-device keywords cached in `metadata.json` with automatic backfill).
 - **100% On-Device Apple Foundation Models (`AFMService`):** Replaces cloud AI keys with native Apple Intelligence inference (`FoundationModels`)—zero transcript bytes leave your Mac for summarization.
 - **Speaker-Aware Multi-Pass Map-Reduce:** Strips noisy inline timecodes, merges consecutive same-speaker turns, marks `>= 30s` pauses as `[X-sec of silence]`, and uses optimized Map/Synthesis budgets.
 - **Live Rolling Preview & Persistent Console:** Streams condensed chunk notes and the Final Executive Dossier live, staying open with **Open File**, **Reveal in Finder**, and **Copy Again** actions.

@@ -485,12 +485,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Fast Conversation Row Builder (No Disk I/O on Menu Open)
 
     private func createFastConversationMenuItem(_ conv: BeeConversationItem, index: Int) -> NSMenuItem {
+        let hasAFMBrief = BeeStore.shared.afmBriefConversationIDs.contains(conv.id)
+        let displayMode = BeeStore.shared.config.menuBarDisplayMode
+
         let previewBase = (conv.summarySnippet?.isEmpty == false) ? conv.summarySnippet! : conv.title
         let firstLine = extractFirstLine(previewBase)
-        let titlePart = formatSummaryLine(firstLine.isEmpty ? conv.title : firstLine, maxLength: 46)
-        let itemTitle = "\(titlePart)  ·  \(conv.relativeDateString)"
+        let defaultTitlePart = formatSummaryLine(firstLine.isEmpty ? conv.title : firstLine, maxLength: 46)
 
-        let hasAFMBrief = BeeStore.shared.afmBriefConversationIDs.contains(conv.id)
+        let itemTitle: String
+        switch displayMode {
+        case .beeDefault:
+            itemTitle = "\(defaultTitlePart)  ·  \(conv.relativeDateString)"
+        case .afmSummary:
+            if hasAFMBrief, let briefLine = readAFMBriefFirstLine(for: conv) {
+                let briefPart = formatSummaryLine(briefLine, maxLength: 46)
+                itemTitle = "\(briefPart)  ·  \(conv.relativeDateString)"
+            } else {
+                itemTitle = "\(defaultTitlePart)  ·  \(conv.relativeDateString)"
+            }
+        case .dateTimeOnly:
+            if let date = conv.createdDate {
+                itemTitle = DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .short)
+            } else {
+                itemTitle = conv.relativeDateString
+            }
+        case .afmKeywords:
+            if let kw = conv.afmKeywords, !kw.isEmpty {
+                let kwPart = formatSummaryLine(kw, maxLength: 46)
+                itemTitle = "\(kwPart)  ·  \(conv.relativeDateString)"
+            } else {
+                itemTitle = "\(defaultTitlePart)  ·  \(conv.relativeDateString)"
+            }
+        }
+
         let rowAction: Selector = hasAFMBrief ? #selector(copyAFMBrief(_:)) : #selector(copySummary(_:))
         let item = NSMenuItem(title: itemTitle, action: rowAction, keyEquivalent: "")
         item.target = self
@@ -541,6 +568,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         item.submenu = submenu
         return item
+    }
+
+    private func readAFMBriefFirstLine(for conv: BeeConversationItem) -> String? {
+        let briefURL = URL(fileURLWithPath: BeeStore.shared.config.storageDir)
+            .appendingPathComponent("conversations/\(conv.id)_afm_brief.md")
+        guard let content = try? String(contentsOf: briefURL, encoding: .utf8) else {
+            return nil
+        }
+        for rawLine in content.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix("---") { continue }
+            return trimmed
+        }
+        return nil
     }
 
     // MARK: - Quick Exports & Consolidated Settings Submenus
@@ -637,6 +678,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         countItem.submenu = countSub
         sub.addItem(countItem)
+
+        let modeItem = NSMenuItem(title: "Menu Item Display: \(store.config.menuBarDisplayMode.displayName)", action: nil, keyEquivalent: "")
+        let modeSub = NSMenu()
+        for mode in MenuBarDisplayMode.allCases {
+            let mi = NSMenuItem(title: mode.displayName, action: #selector(setMenuBarDisplayMode(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = mode.rawValue
+            if store.config.menuBarDisplayMode == mode { mi.state = .on }
+            modeSub.addItem(mi)
+        }
+        modeItem.submenu = modeSub
+        sub.addItem(modeItem)
 
         let changeFolderItem = NSMenuItem(title: "Change Exports Folder...", action: #selector(changeStorageFolder), keyEquivalent: "")
         changeFolderItem.target = self
@@ -987,6 +1040,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         BeeStore.shared.updateConfig(updated)
         let display = sender.tag >= 100 ? "all available" : "\(sender.tag)"
         showNotification(title: "Menu Updated", body: "Showing up to \(display) recordings in menu bar.")
+    }
+
+    @objc func setMenuBarDisplayMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = MenuBarDisplayMode(rawValue: raw) else { return }
+        BeeStore.shared.setMenuBarDisplayMode(mode)
+        showNotification(title: "Menu Display Updated", body: "Row format set to \(mode.displayName).")
     }
 
     @objc func setMenuBarIconShape(_ sender: NSMenuItem) {

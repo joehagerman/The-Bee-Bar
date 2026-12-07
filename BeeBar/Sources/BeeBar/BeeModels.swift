@@ -21,6 +21,7 @@ public struct BeeConversationItem: Identifiable, Codable, Sendable {
     public let utteranceCount: Int?
     public let tags: [String]?
     public let keywords: [String]?
+    public let afmKeywords: String?
     public let location: String?
 
     // MARK: - Formatted Display Properties
@@ -301,6 +302,23 @@ public enum DeletedItemsPolicy: String, Codable, CaseIterable, Sendable {
             return "Hides deleted items from the menu bar and moves their files to ~/Documents/Bee Exports/_archived/."
         case .moveToTrash:
             return "Removes deleted items from the menu bar and moves their files to the macOS Trash (recoverable)."
+        }
+    }
+}
+
+/// Controls what text is displayed for each conversation row in the menu bar dropdown.
+public enum MenuBarDisplayMode: String, Codable, CaseIterable, Sendable {
+    case beeDefault = "beeDefault"
+    case afmSummary = "afmSummary"
+    case dateTimeOnly = "dateTimeOnly"
+    case afmKeywords = "afmKeywords"
+
+    public var displayName: String {
+        switch self {
+        case .beeDefault: return "Bee Transcript / Default"
+        case .afmSummary: return "AFM Summary"
+        case .dateTimeOnly: return "Date & Time Only"
+        case .afmKeywords: return "AFM Keywords"
         }
     }
 }

@@ -112,6 +112,43 @@ public actor AFMService {
         #endif
     }
 
+    /// Extracts 3–5 concise comma-separated keywords from a summary or brief, stripping any preamble, quotes, or newlines.
+    public func extractKeywords(from text: String) async throws -> String {
+        let status = checkAvailability()
+        guard status.isReady else {
+            throw NSError(domain: "BeeBar.AFM", code: 1, userInfo: [NSLocalizedDescriptionKey: status.guidanceText])
+        }
+        #if canImport(FoundationModels)
+        guard #available(macOS 26.0, *) else {
+            throw NSError(domain: "BeeBar.AFM", code: 2, userInfo: [NSLocalizedDescriptionKey: AFMAvailabilityStatus.unsupportedOS.guidanceText])
+        }
+        let trimmed = String(text.prefix(4_000)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let instructions = "Return ONLY 3 to 5 concise, comma-separated topic keywords (max 6 words total). No preamble, no labels, no quotes, no bullet points."
+        let session = makeSession(instructions: instructions)
+        let options = GenerationOptions(maximumResponseTokens: 40)
+        let response = try await session.respond(to: trimmed, options: options)
+
+        var cleaned = response.content
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\"", with: "")
+            .replacingOccurrences(of: "'", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Keywords:", "keywords:", "Topics:", "topics:", "Tags:", "tags:"] {
+            if cleaned.hasPrefix(prefix) {
+                cleaned = String(cleaned.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        if cleaned.count > 48 {
+            cleaned = truncateCleanly(cleaned, maxChars: 48)
+        }
+        return cleaned
+        #else
+        throw NSError(domain: "BeeBar.AFM", code: 2, userInfo: [NSLocalizedDescriptionKey: AFMAvailabilityStatus.unsupportedOS.guidanceText])
+        #endif
+    }
+
     // MARK: - Multi-Pass Map-Reduce Summarization
 
     public func summarize(
