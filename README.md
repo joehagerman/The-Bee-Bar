@@ -40,7 +40,7 @@
 
 Running quietly in the macOS menu bar (`LSUIElement`), The Bee Bar synchronizes spoken conversations and verbatim transcripts, executive summaries, journals, action items, and memory facts into clean local Markdown (`.md`) and raw JSON (`.json`) files. It also integrates directly with the Apple Foundation Models (AFM) to generate customized, high-impact executive summaries with a real-time streaming telemetry terminal.
 
-See [FAQ.md](FAQ.md) for answers to common questions about Gatekeeper, cloud polling, Voice Notes vs. Conversations, and deleted-item policies.
+See [FAQ.md](FAQ.md), [ROADMAP.md](ROADMAP.md), and the [Project Site](https://joehagerman.github.io/The-Bee-Bar/) for setup help, architecture notes, and upcoming releases.
 
 ---
 
@@ -70,7 +70,7 @@ All official release builds and changelogs are available on the [GitHub Releases
   - Network request details (on-device Apple Foundation Models map-reduce pipeline, byte transfer).
   - Inference reception, token output verification, and clipboard copy confirmation.
 - **Dual Tab Switching**: Seamlessly toggle between the live **Terminal Log** and the formatted **Summary Preview** tab.
-- **Auto-Dismiss Controls**: Pause the live streaming progress bar and Open File / Reveal in Finder actions to review summaries without rushing, re-copy with one click, or dismiss when done.
+- **Persistent Summary Console**: Stays open when finished with **Open File**, **Reveal in Finder**, and **Copy Again** actions.
 
 ### 3. Comprehensive Executive Dossier Prompting
 - Default prompt structures transcripts into an in-depth intelligence dossier:
