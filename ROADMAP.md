@@ -1,54 +1,80 @@
-# The Bee Bar — Orbital Roadmap
-
-This roadmap outlines what has shipped in **The Bee Bar** and where the native macOS companion for Bee.computer is headed next.
-
----
+# The Bee Bar — Product Roadmap
 
 ## Shipped Milestones
 
 ### `v1.2.0` (Shipped)
-- **Guided 5-Step Setup Wizard:** Auto-opens on first launch with **Public Cloud API (No Terminal Required)** first, auto-detects running `bee proxy`, and pre-fills existing settings on re-run.
-- **Full Entity Sync:** Exports `journals/` (Voice Notes), `todos/`, `facts/`, and `daily/` alongside `conversations/` and `transcripts/`.
-- **Deleted Items Policy:** Configurable **Keep in Bee Exports (Default)**, **Archive & Hide from Menu** (`_archived/`), or **Move to macOS Trash** on **Update All**.
-- **Customizable Menu Bar Icons & Notarization:** Emoji Bee (`🐝`) and Classic Bee shapes, 4 color modes, `⌥`-click cycling, Rainbow Hive easter egg, and Apple Developer ID signing + notarization.
+- Guided 5-step Setup Wizard, Public Cloud API no-Terminal setup, full entity sync (`conversations`, `transcripts`, `journals`, `todos`, `facts`, `daily`), configurable Deleted Items Policy, customizable menu bar icons, and Apple notarization.
 
-### `v1.3.1` (Shipped — Orbit 1: On-Device Apple Foundation Models)
+### `v1.3.1` (Shipped — On-Device Apple Foundation Models)
+- 100% on-device Apple Foundation Models (`AFMService`) replacing cloud AI/API keys; speaker-aware Map-Reduce with timecode stripping & `[X-sec of silence]` (`>= 30s`) markers; live rolling Summary Preview & persistent console (**Open File**, **Reveal in Finder**, **Copy Again**); purple `sparkles` menu indicators + hover brief preview; automated newest-to-oldest background batch runner with **Battery & Low Power Mode pause guard** and manual-priority preemption.
 
 ### `v1.3.2` (Shipped — Menu Bar Display Modes & On-Device Keywords)
 - **Menu Bar Display Modes:** Choose between **Bee Transcript / Default**, **AFM Summary** (first line of `_afm_brief.md`), **Date & Time Only** (privacy mode), or **AFM Keywords** (concise on-device keywords cached in `metadata.json` with automatic backfill).
-- **100% On-Device Apple Foundation Models (`AFMService`):** Replaces cloud AI keys with native Apple Intelligence inference (`FoundationModels`)—zero transcript bytes leave your Mac for summarization.
-- **Speaker-Aware Multi-Pass Map-Reduce:** Strips noisy inline timecodes, merges consecutive same-speaker turns, marks `>= 30s` pauses as `[X-sec of silence]`, and uses optimized Map/Synthesis budgets.
-- **Live Rolling Preview & Persistent Console:** Streams condensed chunk notes and the Final Executive Dossier live, staying open with **Open File**, **Reveal in Finder**, and **Copy Again** actions.
-- **Saved Briefs in Menu Bar & Hover Preview:** Purple `sparkles` indicator, hover brief preview, and one-click Copy / Open / Regenerate actions.
-- **Automated Background Batching & Power Guard:** Newest-to-oldest background summarization with manual-priority preemption and an automatic **Battery & Low Power Mode pause guard**.
 
 ---
 
-## Orbit 2: `v1.4` — Local Search, Multi-Conversation Synthesis & macOS Integrations (Near-Earth)
+## Phase 1 — `v1.3.3`: Quick Polish & Trust Wins
+**Goal:** Eliminate every known UI rough edge from `v1.3.2` before adding new subsystems.
 
-- **Multi-Conversation Merge & Topic Splitting:** Select multiple related or accidentally split recordings (e.g., a webinar split across two parts) to generate one combined transcript and unified Apple FM brief, or split a single multi-topic recording into theme-based summary cards.
-- **Native Apple Reminders Sync (macOS `EventKit`):** Optionally mirror Bee Todos directly into macOS Apple Reminders (syncing via iCloud to iPhone/iPad) as a reliable workaround when Bee's mobile Reminders sync stalls.
-- **Fast Local Archive Search & Backup Inspector:** Search conversations, transcripts, journals, facts, and todos locally by keyword, date, or speaker—giving Bee Pioneer and Frontier users a fast local desktop archive even without a web UI.
-- **Richer Export Formats:** Add optional YAML frontmatter for Obsidian/Logseq and styled, color-coded **HTML** exports for cleaner external sharing.
-
----
-
-## Orbit 3: `v1.5` — AI Bridges, Signal Filtering & Automation (Mid-Orbit)
-
-- **Built-In Local MCP Server (Model Context Protocol):** Expose the synced local Bee archive directly to MCP-compatible desktop AI clients (such as Claude Desktop, Cursor, and local agents) without manual CLI pipelines or complex cloud OAuth setups.
-- **Noise Filtering, Speaker Aliases & Facts Curation:** Skip short/background-TV recordings during automated summarization, map recurring misidentified speaker names locally, and filter confirmed vs. noisy Facts.
-- **macOS Shortcuts & Cloud-Drive Presets:** Expose Apple Shortcuts / URL triggers for sync and copy actions, plus clean presets for syncing exports into iCloud Drive, Google Drive, or Obsidian vaults.
+- **Clean Menu Row Formatting (`AppDelegate.swift`):** Strip leading Markdown heading and list syntax (`#`, `##`, `**`, `- `) in `extractFirstLine(_:)` so Bee's raw Markdown never leaks into dropdown items.
+- **Non-Overlapping Hover Preview (`SummaryPreviewPanel.swift` / `SettingsView.swift`):** Detect when the menu sits near the right edge of the screen and shift `SummaryPreviewPanel` left past the submenu width (~260 px), plus add a Preferences toggle to disable or delay hover previews.
+- **Onboarding & `FAQ.md` Clarity:** Add a copyable 3-step Terminal helper for Android/Pixel CLI setup (`bee login --qr` → `bee proxy` → Keychain token) and clarify that The Bee Bar works natively with both Pioneer and Frontier accounts without requiring Bee's Pro-gated Desktop app.
 
 ---
 
-## Orbit 4: `v1.6+` — Ecosystem & Deep Orbit
+## Phase 2 — `v1.4.0`: Local MCP, Archive Completeness & Transcript Tools
+**Goal:** Make the local archive complete, bulletproof against Bee sync hiccups, and directly queryable by any AI client.
 
-- **Bee "Grow" Insights Export:** Support exporting Bee "Grow" distillations if/when exposed by the Bee Developer API.
-- **Pluggable Local Model Backends:** Optional support for local OpenAI-compatible / Ollama / `llama.cpp` endpoints alongside Apple Foundation Models (enabling on-device summarization for macOS 13–15 and Intel Macs).
-- **Multi-Profile & Multi-Workspace Support:** Switch between multiple Bee accounts or export destinations without editing `config.json`.
+- **Built-in Local MCP Server (`BeeMCP`):**
+  - Expose local `conversations`, `transcripts`, `journals`, `todos`, `facts`, `daily`, and on-device AFM briefs/keywords over a local Model Context Protocol server (`stdio` and/or local HTTP/SSE).
+  - Add a one-click **Copy MCP Config** button in Preferences for Claude Desktop, Cursor, Grok, ChatGPT, and local LLMs.
+- **7th Entity Sync (`Grow`) & Storage Presets:**
+  - Audit [docs.bee.computer](https://docs.bee.computer/) for the `Grow` endpoint (live in Bee 0.9.0) and add `grow/` syncing to `BeeSyncEngine.swift`.
+  - Add one-click storage presets in the Setup Wizard for **Google Drive**, **iCloud Drive**, **Obsidian Vault**, and **Custom Folder** so users stop relying on fragile workarounds.
+- **Reliability & Privacy Guardrails:**
+  - **Sync-Gap & Disappearing-Conversation Alerts:** Warn in the Status Log (and optional macOS notification) if the API suddenly returns fewer conversations than the local archive or if no new conversations sync over a configurable window.
+  - **Privacy & Network Inspector:** Add a read-only panel in Preferences listing the exact domains contacted (`api.developer.bee.amazon.dev` or `127.0.0.1:8787`, 0 bytes sent to cloud AI, 0 telemetry).
+- **Local Transcript Quality-of-Life:**
+  - **Bulk Speaker Re-Tagging:** Submenu action to rename `Speaker 2`—or "everyone except me"—across a conversation's local `.md`, `.txt`, and `.json` files in one click.
+  - **Custom Glossary & Optional AFM Cleanup:** User-editable find/replace list for recurring misheard names/acronyms, plus an optional on-device cleanup pass saved as `<id>_transcript_cleaned.md` (preserving the raw verbatim file).
+  - **"Take a Note" Auto-Extraction:** Scan newly synced transcripts for trigger phrases (`"take a note"`, `"note to self"`) and append extracted snippets to `notes/quick_notes.md`.
 
 ---
 
-## Have an Idea for a Future Orbit?
+## Phase 3 — `v1.5.0`: Context Augmentation & Conversation Shaping
+**Goal:** Turn raw spoken recordings into high-accuracy, cross-referenced intelligence.
 
-Have a feature request, workflow idea, or bug report? Open an issue or start a discussion on [GitHub Issues](https://github.com/joehagerman/The-Bee-Bar/issues).
+- **Augment Conversations with Context (`.pdf`, `.pptx`, Transcripts, YouTube):**
+  - Add an **Augment with Context…** drag-and-drop sheet on any conversation.
+  - Extract text 100% locally in Swift: `PDFKit` for `.pdf`, native ZIP + `XMLParser` for `.pptx` slides and speaker notes, direct reads for `.md`/`.txt`/`.vtt`/`.srt` (Zoom/Teams/partner Bee), and caption extraction for YouTube URLs.
+  - Run a two-pass on-device AFM Map-Reduce pipeline: first condense the attachment into a slide/section outline + proper-noun glossary, then synthesize it with the Bee transcript so AFM fixes misheard jargon and maps spoken commentary to specific slides or pages.
+- **Multi-Conversation Merge & Topic Splitting:**
+  - **Merge:** Combine 2+ consecutive conversations chronologically into one unified transcript and AFM Executive Dossier.
+  - **Auto-Split:** Use the existing `>= 30s` silence-gap detection in `AFMService.swift` to segment long, multi-topic recordings into separate chapters or local Markdown files.
+- **Categorized Memory Facts Anchors:**
+  - Use on-device AFM to group `facts/facts.md` into practical searchable categories (*Home & Auto*, *Health & Vets*, *Work & Projects*, *People*, *Finance & Receipts*) with quick menu-bar lookup.
+
+---
+
+## Phase 4 — `v2.0.0`: Bee Box (Full Native macOS App + Bee Bar Companion)
+**Goal:** Graduate from a menu-bar-only utility to a full macOS knowledge workspace without losing the speed of The Bee Bar.
+
+- **Dual-Mode Architecture:** Refactor shared logic (`BeeModels`, `BeeSyncEngine`, `AFMService`, `ConfigManager`, `BeeMCP`) into an internal `BeeCore` Swift package shared by both the always-on **Bee Bar** menu bar item and the **Bee Box** desktop window.
+- **3-Column Native SwiftUI Workspace (`NavigationSplitView`):**
+  - **Sidebar:** Conversations, Journals, Todos, Categorized Facts, Daily Summaries, Grow Items, AFM Keywords, and Smart Filters.
+  - **Timeline:** Instant local full-text search across every transcript, AFM brief, and attached slide deck.
+  - **Detail Inspector:** Tabbed view for AFM Dossier, Bee Summary, Verbatim Transcript, and Attached Context, with destructive actions (Archive / Trash / Delete) isolated on the far right behind confirmation prompts.
+- **Drag-and-Drop Context Studio & Visual Managers:** Drop PDFs/PPTX/YouTube links straight onto conversations, manage speakers and your Custom Glossary visually, and monitor live local MCP client queries in an MCP Dashboard.
+- **Archive-Level Partner Mode (Optional):** Link a second shared `Bee Exports` folder (e.g., over iCloud Drive) to match overlapping timestamps and synthesize combined briefs and shared action items on-device.
+
+---
+
+## Engineering & Ecosystem Guardrails
+- **Local-First Single Source of Truth:** Every feature reads and writes plain `.md`, `.txt`, and `.json` files plus `metadata.json`—never lock user data in a proprietary database.
+- **Upgrade-Safe Migrations:** Keep all new `BeeConfig` and `BeeConversationItem` fields optional with graceful defaults so upgrades from `v1.3.x` never reset settings or wipe cached keywords.
+- **Collaborative Community Posture:** Position The Bee Bar / Bee Box as a complementary local macOS companion to Bee.computer, and keep a friendly channel open with Bee's support team (`u/Gloomy-Caregiver-374`) for API updates like `Grow` and official documentation on [docs.bee.computer](https://docs.bee.computer/).
+
+---
+
+## Have an Idea for a Future Phase?
+Open an issue or start a discussion on [GitHub Issues](https://github.com/joehagerman/The-Bee-Bar/issues).
